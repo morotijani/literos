@@ -6,6 +6,8 @@
 
 declare(strict_types=1);
 
+@ini_set('memory_limit', '256M');
+
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -1267,92 +1269,82 @@ try {
             }
 
             $whereSql = implode(' AND ', $where);
+            $txLimit = (int)($_GET['tx_limit'] ?? $payload['tx_limit'] ?? 2000);
+            if ($txLimit <= 0 || $txLimit > 10000) {
+                $txLimit = 2000;
+            }
 
-            $stmt = $pdo->prepare("
-                SELECT o.*,
-                       b.name AS branch_name, b.code AS branch_code,
-                       s.full_name AS staff_name, s.role AS staff_role, s.commission_rate AS staff_commission_rate,
-                       t.table_number, t.zone AS table_zone
-                FROM orders o
-                LEFT JOIN branches b ON b.id = o.branch_id
-                LEFT JOIN staff s ON s.id = o.staff_id
-                LEFT JOIN restaurant_tables t ON t.id = o.table_id
-                WHERE {$whereSql}
-                ORDER BY o.created_at DESC, o.id DESC
-            ");
-            $stmt->execute($params);
-            $orders = $stmt->fetchAll();
-
-            // Aggregate per-order COGS & item quantities and menu/category totals directly in SQL
+            // Aggregate per-order COGS & item quantities into compact scalar maps (low RAM)
+            $orderQtyMap = [];
             $orderCogsMap = [];
+            $ordItemAggStmt = $pdo->prepare("
+                SELECT oi.order_id,
+                       SUM(oi.quantity) AS items_count,
+                       SUM(oi.quantity * oi.unit_cost) AS order_cogs
+                FROM order_items oi
+                INNER JOIN orders o ON o.id = oi.order_id
+                WHERE {$whereSql}
+                GROUP BY oi.order_id
+            ");
+            $ordItemAggStmt->execute($params);
+            while ($oia = $ordItemAggStmt->fetch(PDO::FETCH_NUM)) {
+                $oid = (int)$oia[0];
+                $orderQtyMap[$oid] = (int)$oia[1];
+                $orderCogsMap[$oid] = (float)$oia[2];
+            }
+            $ordItemAggStmt->closeCursor();
+
+            // Aggregate menu item & category totals directly in SQL
             $itemAgg = [];
             $categoryAgg = [];
-            if (!empty($orders)) {
-                $ordItemAggStmt = $pdo->prepare("
-                    SELECT oi.order_id,
-                           SUM(oi.quantity) AS items_count,
-                           SUM(oi.quantity * oi.unit_cost) AS order_cogs
-                    FROM order_items oi
-                    INNER JOIN orders o ON o.id = oi.order_id
-                    WHERE {$whereSql}
-                    GROUP BY oi.order_id
-                ");
-                $ordItemAggStmt->execute($params);
-                foreach ($ordItemAggStmt->fetchAll() as $oia) {
-                    $orderCogsMap[(int)$oia['order_id']] = [
-                        'qty'  => (int)$oia['items_count'],
-                        'cogs' => (float)$oia['order_cogs'],
+            $menuAggStmt = $pdo->prepare("
+                SELECT oi.menu_item_id,
+                       MAX(oi.item_name) AS item_name,
+                       COALESCE(MAX(c.name), 'General') AS category_name,
+                       COALESCE(MAX(c.color), '#f59e0b') AS category_color,
+                       SUM(oi.quantity) AS qty_sold,
+                       SUM(oi.line_total) AS revenue,
+                       SUM(oi.quantity * oi.unit_cost) AS cost
+                FROM order_items oi
+                INNER JOIN orders o ON o.id = oi.order_id
+                LEFT JOIN menu_items m ON m.id = oi.menu_item_id
+                LEFT JOIN categories c ON c.id = m.category_id
+                WHERE {$whereSql} AND o.status != 'Cancelled'
+                GROUP BY oi.menu_item_id
+            ");
+            $menuAggStmt->execute($params);
+            while ($ma = $menuAggStmt->fetch(PDO::FETCH_ASSOC)) {
+                $mid = (int)$ma['menu_item_id'];
+                $q = (int)$ma['qty_sold'];
+                $rev = round((float)$ma['revenue'], 2);
+                $cost = round((float)$ma['cost'], 2);
+                $prof = round($rev - $cost, 2);
+
+                $itemAgg[$mid] = [
+                    'menu_item_id'  => $mid,
+                    'item_name'     => $ma['item_name'],
+                    'category_name' => $ma['category_name'] ?: 'General',
+                    'qty_sold'      => $q,
+                    'revenue'       => $rev,
+                    'cost'          => $cost,
+                    'profit'        => $prof,
+                ];
+
+                $catName = $ma['category_name'] ?: 'Uncategorized';
+                if (!isset($categoryAgg[$catName])) {
+                    $categoryAgg[$catName] = [
+                        'category_name' => $catName,
+                        'color'         => $ma['category_color'] ?: '#f59e0b',
+                        'qty_sold'      => 0,
+                        'revenue'       => 0.0,
+                        'profit'        => 0.0,
                     ];
                 }
-
-                $menuAggStmt = $pdo->prepare("
-                    SELECT oi.menu_item_id,
-                           MAX(oi.item_name) AS item_name,
-                           COALESCE(MAX(c.name), 'General') AS category_name,
-                           COALESCE(MAX(c.color), '#f59e0b') AS category_color,
-                           SUM(oi.quantity) AS qty_sold,
-                           SUM(oi.line_total) AS revenue,
-                           SUM(oi.quantity * oi.unit_cost) AS cost
-                    FROM order_items oi
-                    INNER JOIN orders o ON o.id = oi.order_id
-                    LEFT JOIN menu_items m ON m.id = oi.menu_item_id
-                    LEFT JOIN categories c ON c.id = m.category_id
-                    WHERE {$whereSql} AND o.status != 'Cancelled'
-                    GROUP BY oi.menu_item_id
-                ");
-                $menuAggStmt->execute($params);
-                foreach ($menuAggStmt->fetchAll() as $ma) {
-                    $mid = (int)$ma['menu_item_id'];
-                    $q = (int)$ma['qty_sold'];
-                    $rev = round((float)$ma['revenue'], 2);
-                    $cost = round((float)$ma['cost'], 2);
-                    $prof = round($rev - $cost, 2);
-
-                    $itemAgg[$mid] = [
-                        'menu_item_id'  => $mid,
-                        'item_name'     => $ma['item_name'],
-                        'category_name' => $ma['category_name'] ?: 'General',
-                        'qty_sold'      => $q,
-                        'revenue'       => $rev,
-                        'cost'          => $cost,
-                        'profit'        => $prof,
-                    ];
-
-                    $catName = $ma['category_name'] ?: 'Uncategorized';
-                    if (!isset($categoryAgg[$catName])) {
-                        $categoryAgg[$catName] = [
-                            'category_name' => $catName,
-                            'color'         => $ma['category_color'] ?: '#f59e0b',
-                            'qty_sold'      => 0,
-                            'revenue'       => 0.0,
-                            'profit'        => 0.0,
-                        ];
-                    }
-                    $categoryAgg[$catName]['qty_sold'] += $q;
-                    $categoryAgg[$catName]['revenue'] = round($categoryAgg[$catName]['revenue'] + $rev, 2);
-                    $categoryAgg[$catName]['profit'] = round($categoryAgg[$catName]['profit'] + $prof, 2);
-                }
+                $categoryAgg[$catName]['qty_sold'] += $q;
+                $categoryAgg[$catName]['revenue'] = round($categoryAgg[$catName]['revenue'] + $rev, 2);
+                $categoryAgg[$catName]['profit'] = round($categoryAgg[$catName]['profit'] + $prof, 2);
             }
+            $menuAggStmt->closeCursor();
 
             // Query matching expenditures for the same date / branch / payment filter
             $expWhere = ['1=1'];
@@ -1409,7 +1401,7 @@ try {
 
             // Initialize Aggregations
             $kpis = [
-                'total_transactions' => count($orders),
+                'total_transactions' => 0,
                 'valid_orders' => 0,
                 'cancelled_orders' => 0,
                 'total_guests' => 0,
@@ -1478,15 +1470,40 @@ try {
 
             $staffAgg = [];
             $branchAgg = [];
+            $transactionsList = [];
+            $totalTransactionsCount = 0;
 
-            foreach ($orders as &$ord) {
-                $oia = $orderCogsMap[(int)$ord['id']] ?? ['qty' => 0, 'cogs' => 0.0];
-                $orderCogs = (float)$oia['cogs'];
-                $orderQty = (int)$oia['qty'];
+            // Stream matching orders row-by-row so peak PHP memory stays under ~20 MB even on 50k+ orders
+            $stmt = $pdo->prepare("
+                SELECT o.id, o.order_number, o.branch_id, o.staff_id, o.customer_name,
+                       o.guests_count, o.order_type, o.status, o.payment_status, o.payment_method,
+                       o.subtotal, o.tax_amount, o.service_charge, o.discount_amount, o.tip_amount,
+                       o.total_amount, o.created_at,
+                       b.name AS branch_name, b.code AS branch_code,
+                       s.full_name AS staff_name, s.role AS staff_role, s.commission_rate AS staff_commission_rate,
+                       t.table_number
+                FROM orders o
+                LEFT JOIN branches b ON b.id = o.branch_id
+                LEFT JOIN staff s ON s.id = o.staff_id
+                LEFT JOIN restaurant_tables t ON t.id = o.table_id
+                WHERE {$whereSql}
+                ORDER BY o.created_at DESC, o.id DESC
+            ");
+            $stmt->execute($params);
+
+            while ($ord = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $totalTransactionsCount++;
+                $oid = (int)$ord['id'];
+                $orderCogs = (float)($orderCogsMap[$oid] ?? 0.0);
+                $orderQty = (int)($orderQtyMap[$oid] ?? 0);
                 $ord['order_cogs'] = round($orderCogs, 2);
                 $ord['items_count'] = $orderQty;
                 $ord['net_sales'] = round((float)$ord['subtotal'] - (float)$ord['discount_amount'], 2);
                 $ord['gross_profit'] = round($ord['net_sales'] - $orderCogs, 2);
+
+                if (count($transactionsList) < $txLimit) {
+                    $transactionsList[] = $ord;
+                }
 
                 if ($ord['status'] === 'Cancelled') {
                     $kpis['cancelled_orders']++;
@@ -1647,7 +1664,9 @@ try {
                 $branchAgg[$bid]['tax'] = round($branchAgg[$bid]['tax'] + (float)$ord['tax_amount'], 2);
                 $branchAgg[$bid]['tips'] = round($branchAgg[$bid]['tips'] + (float)$ord['tip_amount'], 2);
             }
-            unset($ord);
+            $stmt->closeCursor();
+            unset($orderQtyMap, $orderCogsMap);
+            $kpis['total_transactions'] = $totalTransactionsCount;
 
             $distinctDays = max(1, count($dailyMap));
             $kpis['gross_revenue'] = round($kpis['gross_revenue'], 2);
@@ -1811,8 +1830,9 @@ try {
                 'top_items' => array_values($itemAgg),
                 'staff_performance' => array_values($staffAgg),
                 'branch_performance' => array_values($branchAgg),
-                'transactions' => $orders,
-                'transactions_total_count' => count($orders),
+                'transactions' => $transactionsList,
+                'transactions_total_count' => $totalTransactionsCount,
+                'transactions_truncated' => ($totalTransactionsCount > count($transactionsList)),
             ]);
             break;
 

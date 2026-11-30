@@ -339,9 +339,15 @@ const LiterosApp = (() => {
 
         try {
             const res = await fetch(url, options);
-            const data = await res.json();
+            const rawText = await res.text();
+            let data;
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            } catch (_) {
+                throw new Error(`Server returned HTTP ${res.status} (non-JSON response). Please check server PHP logs.`);
+            }
             if (!res.ok || data.ok === false) {
-                throw new Error(data.error || 'Request failed');
+                throw new Error(data.error || `Request failed (HTTP ${res.status})`);
             }
             return data;
         } finally {
