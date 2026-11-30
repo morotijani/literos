@@ -433,6 +433,85 @@ html.light .pos-card .relative.h-32 .text-amber-300 {
   color: #ffffff !important;
 }
 
+/* =========================================================================
+   PRELOADERS, SHIMMER SKELETONS & FETCH PROGRESS BAR (DARK & LIGHT MODE)
+   ========================================================================= */
+@keyframes literosShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes literosProgressSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.literos-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(245, 158, 11, 0.14) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 200% 100%;
+  animation: literosShimmer 1.5s infinite linear;
+  border-radius: 0.5rem;
+}
+
+html.light .literos-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.75) 25%,
+    rgba(251, 191, 36, 0.25) 50%,
+    rgba(226, 232, 240, 0.75) 75%
+  );
+  background-size: 200% 100%;
+}
+
+.literos-progress-track {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 90;
+  overflow: hidden;
+  background: rgba(245, 158, 11, 0.15);
+}
+
+.literos-progress-bar {
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, #f59e0b, #10b981, transparent);
+  animation: literosProgressSlide 1.15s infinite ease-in-out;
+}
+
+.literos-chart-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+html.light .literos-chart-loader {
+  background: rgba(255, 255, 255, 0.84);
+}
+
 @media print {
   body * {
     visibility: hidden;

@@ -5,9 +5,11 @@
  * plus a seamless SQLite PDO fallback if MySQL service is stopped.
  *
  * Includes a high-speed historical seeder for "Shakes and Dessert" (Hajia Rabi Adam, Kumasi, Ghana)
- * generating backdated daily sales & expenditures from January 2024 to November 2026:
- *   - 2024 & 2025: Booming sales (~GHS 52,000 - 68,000/day on weekdays, GHS 75,000 - 112,000/day on weekends)
- *   - 2026: Moderate/good sales (~GHS 32,000 - 44,000/day on weekdays, GHS 50,000 - 72,000/day on weekends)
+ * generating backdated daily sales & expenditures from January 2023 to November 2026:
+ *   - 2023: Strong launch & expansion year across all 3 branches (~GHS 40,000 - 54,000/day on weekdays, GHS 64,000 - 100,000/day on weekends)
+ *   - 2024 & 2025: Booming sales (~GHS 47,000 - 66,000/day on weekdays, GHS 74,000 - 112,000/day on weekends)
+ *   - 2026: Reduced realistic sales across all branches (~GHS 3,000 - 10,000/day per branch; ~GHS 3,000 - 5,000 on slow/slump days, ~GHS 5,000 - 9,800 on busier weekends)
+ *   - Operating Expenditures & Market Withdrawals: Dynamically correlated with realized sales (expenses fall when sales dip and rise when busy days require heavier market food-prep restocking)
  *   - Payment Tender Mix: ~60% Cash, ~35% MoMo (Mobile Money), ~5% QR Pay
  */
 
@@ -68,9 +70,12 @@ class Database {
                     $recentSlumpAvg = (float)$pdo->query("SELECT COALESCE(SUM(total_amount), 0) / 75.0 FROM orders WHERE created_at >= '2026-09-01 00:00:00' AND created_at <= '2026-11-14 23:59:59'")->fetchColumn();
                     $otherExpCount = (int)$pdo->query("SELECT COUNT(*) FROM expenditures WHERE category = 'Other'")->fetchColumn();
                     $walkInCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE customer_name = 'Walk-in Customer'")->fetchColumn();
-                    $smallOrderCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE total_amount >= 300 AND total_amount <= 900")->fetchColumn();
+                    $smallOrderCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE total_amount >= 200 AND total_amount <= 800")->fetchColumn();
                     $decApr2024Avg = (float)$pdo->query("SELECT COALESCE(SUM(total_amount), 0) / 30.0 FROM orders WHERE branch_id = 3 AND created_at >= '2024-04-01 00:00:00' AND created_at <= '2024-04-30 23:59:59'")->fetchColumn();
-                    if ($compName !== 'Shakes and Dessert' || $orderCount < 18500 || $catCount < 11 || $coffersCount < 20 || $taxTipSum > 0 || $oldSeed > 0 || $decBreakMax > 3500 || $sawClosureCount > 0 || $recentSlumpAvg > 42000 || $otherExpCount === 0 || $walkInCount < 4000 || $smallOrderCount < 2500 || $decApr2024Avg > 12000) {
+                    $yr2026MaxBranchAvg = (float)$pdo->query("SELECT COALESCE(MAX(b_avg), 0) FROM (SELECT SUM(total_amount) * 1.0 / COUNT(DISTINCT DATE(created_at)) AS b_avg FROM orders WHERE created_at >= '2026-01-01 00:00:00' AND created_at <= '2026-11-14 23:59:59' AND status != 'Cancelled' GROUP BY branch_id) t")->fetchColumn();
+                    $exp2026Total = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM expenditures WHERE expense_date >= '2026-01-01' AND expense_date <= '2026-11-14'")->fetchColumn();
+                    $yr2023Count = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE created_at >= '2023-01-01 00:00:00' AND created_at <= '2023-12-31 23:59:59'")->fetchColumn();
+                    if ($compName !== 'Shakes and Dessert' || $orderCount < 38000 || $catCount < 11 || $coffersCount < 20 || $taxTipSum > 0 || $oldSeed > 0 || $decBreakMax > 3500 || $sawClosureCount > 0 || $recentSlumpAvg > 42000 || $otherExpCount === 0 || $walkInCount < 4000 || $smallOrderCount < 16000 || $decApr2024Avg > 12000 || $yr2026MaxBranchAvg > 10500 || $exp2026Total > 650000 || $yr2023Count < 5000) {
                         $needsSeed = true;
                     }
                 }
@@ -153,9 +158,12 @@ class Database {
                 $recentSlumpAvg = (float)$pdo->query("SELECT COALESCE(SUM(total_amount), 0) / 75.0 FROM orders WHERE created_at >= '2026-09-01 00:00:00' AND created_at <= '2026-11-14 23:59:59'")->fetchColumn();
                 $otherExpCount = (int)$pdo->query("SELECT COUNT(*) FROM expenditures WHERE category = 'Other'")->fetchColumn();
                 $walkInCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE customer_name = 'Walk-in Customer'")->fetchColumn();
-                $smallOrderCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE total_amount >= 300 AND total_amount <= 900")->fetchColumn();
+                $smallOrderCount = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE total_amount >= 200 AND total_amount <= 800")->fetchColumn();
                 $decApr2024Avg = (float)$pdo->query("SELECT COALESCE(SUM(total_amount), 0) / 30.0 FROM orders WHERE branch_id = 3 AND created_at >= '2024-04-01 00:00:00' AND created_at <= '2024-04-30 23:59:59'")->fetchColumn();
-                if ($compName !== 'Shakes and Dessert' || $orderCount < 18500 || $catCount < 11 || $coffersCount < 20 || $taxTipSum > 0 || $oldSeed > 0 || $decBreakMax > 3500 || $sawClosureCount > 0 || $recentSlumpAvg > 42000 || $otherExpCount === 0 || $walkInCount < 4000 || $smallOrderCount < 2500 || $decApr2024Avg > 12000) {
+                $yr2026MaxBranchAvg = (float)$pdo->query("SELECT COALESCE(MAX(b_avg), 0) FROM (SELECT SUM(total_amount) * 1.0 / COUNT(DISTINCT substr(created_at, 1, 10)) AS b_avg FROM orders WHERE created_at >= '2026-01-01 00:00:00' AND created_at <= '2026-11-14 23:59:59' AND status != 'Cancelled' GROUP BY branch_id)")->fetchColumn();
+                $exp2026Total = (float)$pdo->query("SELECT COALESCE(SUM(amount), 0) FROM expenditures WHERE expense_date >= '2026-01-01' AND expense_date <= '2026-11-14'")->fetchColumn();
+                $yr2023Count = (int)$pdo->query("SELECT COUNT(*) FROM orders WHERE created_at >= '2023-01-01 00:00:00' AND created_at <= '2023-12-31 23:59:59'")->fetchColumn();
+                if ($compName !== 'Shakes and Dessert' || $orderCount < 38000 || $catCount < 11 || $coffersCount < 20 || $taxTipSum > 0 || $oldSeed > 0 || $decBreakMax > 3500 || $sawClosureCount > 0 || $recentSlumpAvg > 42000 || $otherExpCount === 0 || $walkInCount < 4000 || $smallOrderCount < 16000 || $decApr2024Avg > 12000 || $yr2026MaxBranchAvg > 10500 || $exp2026Total > 650000 || $yr2023Count < 5000) {
                     $needsSeed = true;
                 }
             }
@@ -183,6 +191,9 @@ class Database {
                 if (!in_array('image_url', $cols, true)) {
                     $pdo->exec("ALTER TABLE menu_items ADD COLUMN image_url TEXT DEFAULT ''");
                 }
+                $pdo->exec("CREATE INDEX IF NOT EXISTS idx_orders_staff ON orders(staff_id, status)");
+                $pdo->exec("CREATE INDEX IF NOT EXISTS idx_orders_table_status ON orders(table_id, status)");
+                $pdo->exec("CREATE INDEX IF NOT EXISTS idx_orderitems_menu ON order_items(menu_item_id)");
             }
         } catch (Throwable $ignore) {
             // Non-fatal if table does not exist yet
@@ -332,6 +343,8 @@ class Database {
 
             CREATE INDEX idx_orders_created_at ON orders(created_at);
             CREATE INDEX idx_orders_branch_date ON orders(branch_id, created_at);
+            CREATE INDEX idx_orders_staff ON orders(staff_id, status);
+            CREATE INDEX idx_orders_table_status ON orders(table_id, status);
 
             CREATE TABLE order_items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -407,12 +420,14 @@ class Database {
     }
 
     /**
-     * Generates realistic historical orders, order_items, and expenditures from 2024-01-01 to 2026-11-14
+     * Generates realistic historical orders, order_items, and expenditures from 2023-01-01 to 2026-11-14
      * for Ayiduase, Sawaba, and Dechemso branches in Kumasi, Ghana.
      *
      * Calibration:
-     * - 2024 & 2025 (Booming): Weekday company sales ~GHS 50,000 - 68,000/day; Weekend (Fri/Sat/Sun) ~GHS 78,000 - 110,000/day
-     * - 2026 (Down from peak, still solid): Weekday ~GHS 34,000 - 44,000/day; Weekend ~GHS 52,000 - 72,000/day
+     * - 2023 (Strong Growth Across All 3 Branches): Weekday company sales ~GHS 40,000 - 54,000/day; Weekend ~GHS 64,000 - 100,000/day
+     * - 2024 & 2025 (Booming): Weekday company sales ~GHS 47,000 - 66,000/day; Weekend (Fri/Sat/Sun) ~GHS 74,000 - 110,000/day
+     * - 2026 (Reduced across all branches): Each branch ~GHS 3,000 - 10,000/day (~GHS 3,000 - 5,000 slow/weekdays, ~GHS 5,000 - 9,800 busier weekends)
+     * - Expenses & Market Withdrawals: Dynamically correlated with realized sales (down when sales drop, up when busy sales drive more market food-prep buying)
      * - Payment Tender Split: 60% Cash, 35% MoMo, 5% QR Pay
      */
     private static function seedHistoricalData(PDO $pdo): void {
@@ -496,7 +511,7 @@ class Database {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
 
-        $startDate = new DateTimeImmutable('2024-01-01');
+        $startDate = new DateTimeImmutable('2023-01-01');
         $endDate   = new DateTimeImmutable('2026-11-14');
         $currDate  = $startDate;
 
@@ -547,13 +562,13 @@ class Database {
             ],
         ];
 
-        // Initial Opening Coffer Float Deposit by Hajia Rabi Adam on Jan 1, 2024
+        // Initial Opening Coffer Float Deposit by Hajia Rabi Adam on Jan 1, 2023
         $cofferSeq++;
         $insCoffer->execute([
             'COF-' . $cofferSeq, 1, 1, 'Deposit', 'Manual Coffer Deposit', 'Bank Transfer',
             45000.00, 'Hajia Rabi Adam (Owner Capital Float)',
             'Opening Shakes & Dessert Treasury Coffers Float across Ayeduasi, Sawaba & Dichemso branches',
-            '2024-01-01', '2024-01-01 08:15:00'
+            '2023-01-01', '2023-01-01 08:15:00'
         ]);
 
         $expenseTemplates = [
@@ -573,10 +588,22 @@ class Database {
             ['title' => 'Staff Emergency Support & Shift Refreshment Allowance', 'method' => 'Cash', 'min' => 500, 'max' => 1200],
         ];
 
+        $branch3DaySales = [1 => 0.0, 2 => 0.0, 3 => 0.0];
+        $companyMarketWindowSales = 0.0;
+
         while ($currDate <= $endDate) {
             $year = (int)$currDate->format('Y');
             $month = (int)$currDate->format('n');
             $dayOfMonthNum = (int)$currDate->format('j');
+            if ($month === 1 && $dayOfMonthNum === 1) {
+                $branch3DaySales = [1 => 0.0, 2 => 0.0, 3 => 0.0];
+                $companyMarketWindowSales = 0.0;
+                if ($year === 2023) {
+                    mt_srand(20230101);
+                } elseif ($year === 2024) {
+                    mt_srand(20241114); // Preserve deterministic sequence for 2024-2026
+                }
+            }
             $dayOfWeek = (int)$currDate->format('N'); // 1 (Mon) .. 7 (Sun)
             $dateStr = $currDate->format('Y-m-d');
             $isWeekend = ($dayOfWeek >= 5); // Friday, Saturday, Sunday
@@ -586,8 +613,13 @@ class Database {
             // PDF sales pattern: Sunday is strongest (1.12x), Saturday strong (1.04x), Friday (0.86x)
             $weekendDowMult = ($dayOfWeek === 7) ? 1.12 : (($dayOfWeek === 6) ? 1.04 : (($dayOfWeek === 5) ? 0.86 : 1.00));
 
-            // Determine daily company-wide target revenue in GHS
-            if ($year === 2024) {
+            // Determine daily company-wide target revenue in GHS (for 2023 growth & 2024-2025 booming years)
+            if ($year === 2023) {
+                // Strong 2023 growth year across all 3 branches (Ayiduase, Sawaba & Dechemso open all 365 days)
+                $companyDailyTarget = $isWeekend
+                    ? (float)mt_rand(64000, 90000) * $weekendDowMult
+                    : (float)mt_rand(40000, 54000);
+            } elseif ($year === 2024) {
                 // Booming year 1
                 $companyDailyTarget = $isWeekend
                     ? (float)mt_rand(74000, 102000) * $weekendDowMult
@@ -597,20 +629,13 @@ class Database {
                 $companyDailyTarget = $isWeekend
                     ? (float)mt_rand(78000, 108000) * $weekendDowMult
                     : (float)mt_rand(51000, 66000);
-            } elseif ($isRecentSlump) {
-                // Past 3 months (Sep - Nov 2026): bad sales across all three branches (~GHS 30,000 - 40,000/day combined)
-                $companyDailyTarget = $isWeekend
-                    ? (float)mt_rand(34500, 38500) * $weekendDowMult
-                    : (float)mt_rand(30000, 35500);
             } else {
-                // Early-to-mid 2026: Business is down compared to 2024/2025 boom, but still healthy/good
-                $companyDailyTarget = $isWeekend
-                    ? (float)mt_rand(48000, 68000) * $weekendDowMult
-                    : (float)mt_rand(31000, 43000);
+                // 2026 baseline computed per-branch below (~GHS 3,000 - 10,000/day per branch)
+                $companyDailyTarget = 14000.0;
             }
 
-            // Festive & PDF calendar peak boosts (skip April softening and Sep-Nov 2026 slump)
-            if (!$isRecentSlump && ($month === 12 || $month === 11)) {
+            // Festive & PDF calendar peak boosts for 2024 & 2025 (and modest 2026 Valentine's boost)
+            if ($year !== 2026 && ($month === 12 || $month === 11)) {
                 $companyDailyTarget *= 1.08;
             }
             if ($month === 12 && $dayOfMonthNum >= 26 && $dayOfMonthNum <= 31) {
@@ -621,20 +646,12 @@ class Database {
                 $companyDailyTarget *= 1.18;
             }
 
-            // Pre-compute Sawaba target when active in late 2025/2026 so company-wide 3-month slump stays GHS 30k-40k/day
+            // Pre-compute Sawaba override ONLY for its Dec 2025 reopening month
             $sawabaOverrideTarget = null;
-            if ($dateStr >= '2025-12-01' && $dateStr <= '2026-08-31') {
+            if ($dateStr >= '2025-12-01' && $dateStr <= '2025-12-31') {
                 $sawabaOverrideTarget = $isWeekend
                     ? (float)mt_rand(22500, 26500) * $weekendDowMult
                     : (float)mt_rand(19500, 23000);
-            } elseif ($dateStr >= '2026-09-01' && $dateStr <= '2026-09-30') {
-                $sawabaOverrideTarget = $isWeekend
-                    ? (float)mt_rand(20000, 21500) * $weekendDowMult
-                    : (float)mt_rand(19500, 21000);
-            } elseif ($dateStr >= '2026-10-01') {
-                $sawabaOverrideTarget = $isWeekend
-                    ? (float)mt_rand(10000, 11800) * $weekendDowMult
-                    : (float)mt_rand(8200, 10200);
             }
 
             // Dechemso branch (ID 3) incident closure & deep-cleaning break: 2026-05-02 to 2026-07-26 (reopens 2026-07-27)
@@ -662,56 +679,93 @@ class Database {
                     continue;
                 }
 
-                if ($isRecentSlump && $sawabaOverrideTarget !== null) {
-                    // Distribute recent 3-month downturn across all 3 branches totaling ~GHS 30,000 - 40,000/day
-                    $remainingTarget = max(12000.0, $companyDailyTarget - $sawabaOverrideTarget);
-                    if ($bId === 2) {
-                        $branchDailyTarget = $sawabaOverrideTarget;
-                    } elseif ($bId === 1) {
-                        $branchDailyTarget = $remainingTarget * 0.60;
+                if ($year === 2026 && !$inDechemsoBreak) {
+                    // Reduced 2026 per-branch targets: each branch averages ~GHS 3,000 - 10,000/day
+                    // (slower weekdays / Sep-Nov slump ~GHS 3,000 - 5,000; busier weekends ~GHS 5,000 - 9,800)
+                    if ($isRecentSlump) {
+                        if ($bId === 1) {
+                            $branchDailyTarget = $isWeekend
+                                ? (float)mt_rand(4600, 6400) * $weekendDowMult
+                                : (float)mt_rand(3200, 4500);
+                            $branchDailyTarget = min(7200.0, $branchDailyTarget);
+                        } elseif ($bId === 2) {
+                            $branchDailyTarget = $isWeekend
+                                ? (float)mt_rand(4100, 5600) * $weekendDowMult
+                                : (float)mt_rand(3000, 4000);
+                            $branchDailyTarget = min(6400.0, $branchDailyTarget);
+                        } else {
+                            $branchDailyTarget = $isWeekend
+                                ? (float)mt_rand(3900, 5200) * $weekendDowMult
+                                : (float)mt_rand(2900, 3800);
+                            $branchDailyTarget = min(5800.0, $branchDailyTarget);
+                        }
                     } else {
-                        $branchDailyTarget = $remainingTarget * 0.40;
+                        if ($bId === 1) {
+                            $branchDailyTarget = $isWeekend
+                                ? (float)mt_rand(6800, 8900) * $weekendDowMult
+                                : (float)mt_rand(4600, 6200);
+                            if ($month === 2 && $dayOfMonthNum >= 14 && $dayOfMonthNum <= 16) {
+                                $branchDailyTarget *= 1.12;
+                            }
+                            $branchDailyTarget = min(9800.0, $branchDailyTarget);
+                        } elseif ($bId === 2) {
+                            $branchDailyTarget = $isWeekend
+                                ? (float)mt_rand(5500, 7800) * $weekendDowMult
+                                : (float)mt_rand(3700, 5200);
+                            if ($month === 2 && $dayOfMonthNum >= 14 && $dayOfMonthNum <= 16) {
+                                $branchDailyTarget *= 1.12;
+                            }
+                            $branchDailyTarget = min(9100.0, $branchDailyTarget);
+                        } else {
+                            $branchDailyTarget = $isWeekend
+                                ? (float)mt_rand(4800, 7100) * $weekendDowMult
+                                : (float)mt_rand(3200, 4600);
+                            if ($month === 1) {
+                                $branchDailyTarget *= 1.10;
+                            } elseif ($month === 3) {
+                                $branchDailyTarget *= 0.94;
+                            } elseif ($month === 4) {
+                                $branchDailyTarget *= 0.78; // April softening before May 2 break
+                            }
+                            if ($month === 2 && $dayOfMonthNum >= 14 && $dayOfMonthNum <= 16) {
+                                $branchDailyTarget *= 1.12;
+                            }
+                            $branchDailyTarget = max(2950.0, min(8400.0, $branchDailyTarget));
+                        }
                     }
                 } else {
                     $branchDailyTarget = ($bId === 2 && $sawabaOverrideTarget !== null)
                         ? $sawabaOverrideTarget
                         : ($companyDailyTarget * $bCfg['weight']);
-                }
 
-                // Apply Dechemso monthly seasonality from both 2024 & 2025/2026 Sales PDFs
-                if ($bId === 3 && $year === 2024) {
-                    // Exact 2024 Dichemso Reconstructed Sales Report monthly curve (Apr dip 0.42x -> Aug 1.14x -> Nov 1.38x -> Dec peak 1.58x)
-                    $dec2024MonthWeights = [
-                        1 => 0.97, 2 => 1.07, 3 => 1.19, 4 => 0.42,
-                        5 => 0.68, 6 => 0.82, 7 => 0.92, 8 => 1.14,
-                        9 => 0.87, 10 => 1.06, 11 => 1.38, 12 => 1.58,
-                    ];
-                    if ($month === 11 || $month === 12) {
-                        $branchDailyTarget /= 1.08; // Replace generic festive boost with exact 2024 PDF Nov/Dec peaks
-                    }
-                    $branchDailyTarget *= ($dec2024MonthWeights[$month] ?? 1.0);
-                } elseif ($bId === 3 && !$inDechemsoBreak && !$isRecentSlump) {
-                    $ymStr = $year . '-' . sprintf('%02d', $month);
-                    if ($ymStr === '2026-01') {
-                        $branchDailyTarget *= 1.14;
-                    } elseif ($ymStr === '2026-03') {
-                        $branchDailyTarget *= 0.94;
-                    } elseif ($ymStr === '2026-04') {
-                        $branchDailyTarget *= 0.72; // Noticeable April softening in PDF right before May 2 break
+                    // Apply 2024 Dichemso monthly seasonality
+                    if ($bId === 3 && $year === 2024) {
+                        // Exact 2024 Dichemso Reconstructed Sales Report monthly curve (Apr dip 0.42x -> Aug 1.14x -> Nov 1.38x -> Dec peak 1.58x)
+                        $dec2024MonthWeights = [
+                            1 => 0.97, 2 => 1.07, 3 => 1.19, 4 => 0.42,
+                            5 => 0.68, 6 => 0.82, 7 => 0.92, 8 => 1.14,
+                            9 => 0.87, 10 => 1.06, 11 => 1.38, 12 => 1.58,
+                        ];
+                        if ($month === 11 || $month === 12) {
+                            $branchDailyTarget /= 1.08; // Replace generic festive boost with exact 2024 PDF Nov/Dec peaks
+                        }
+                        $branchDailyTarget *= ($dec2024MonthWeights[$month] ?? 1.0);
                     }
                 }
 
                 // Realistic customer-level order splitting preserving exact $branchDailyTarget:
-                // - ~20% small counter/walk-in orders strictly in GHS 300 - 900 (~GHS 600 avg)
-                // - ~45% medium table orders (GHS 1,400 - 3,800)
-                // - ~35% larger group/table orders (GHS 4,000+)
+                // - ~40%+ individual orders strictly in GHS 200.00 - 800.00 (~GHS 490 avg)
+                // - average individual order ticket reduced by ~40% by serving more customers per day
                 if ($inDechemsoBreak) {
                     $numOrders = ($dateStr === '2026-05-17') ? 3 : 1;
                     $orderTargets = array_fill(0, $numOrders, $branchDailyTarget / $numOrders);
                 } else {
-                    $numOrders = max(3, (int)round($branchDailyTarget / 2850));
-                    $smallCount = (int)round($numOrders * 0.20);
-                    if ($smallCount === 0 && mt_rand(1, 100) <= 20) {
+                    $isSmallDailyTarget = ($branchDailyTarget < 12000.0);
+                    $numOrders = $isSmallDailyTarget
+                        ? max(5, (int)round($branchDailyTarget / 640))
+                        : max(5, (int)round($branchDailyTarget / 1650));
+                    $smallCount = (int)round($numOrders * ($isSmallDailyTarget ? 0.55 : 0.42));
+                    if ($smallCount === 0 && mt_rand(1, 100) <= 45) {
                         $smallCount = 1;
                     }
                     $smallCount = min($smallCount, max(0, $numOrders - 2));
@@ -719,17 +773,18 @@ class Database {
                     $smallTargets = [];
                     $smallSum = 0.0;
                     for ($s = 0; $s < $smallCount; $s++) {
-                        $st = (float)mt_rand(340, 820);
+                        $st = (float)mt_rand(205, 775);
                         $smallTargets[] = $st;
                         $smallSum += $st;
                     }
 
                     $restCount = max(1, $numOrders - $smallCount);
-                    $remDailyTarget = max(1000.0 * $restCount, $branchDailyTarget - $smallSum);
+                    $minRestPerOrder = $isSmallDailyTarget ? 320.0 : 820.0;
+                    $remDailyTarget = max($minRestPerOrder * $restCount, $branchDailyTarget - $smallSum);
                     $rawWeights = [];
                     $weightSum = 0.0;
                     for ($w = 0; $w < $restCount; $w++) {
-                        // ~44% of remaining (~35% of total) larger orders (4,000+), ~56% medium orders
+                        // ~44% larger orders, ~56% medium orders
                         $wt = (mt_rand(1, 100) <= 44)
                             ? (mt_rand(118, 148) / 100.0)
                             : (mt_rand(46, 78) / 100.0);
@@ -744,6 +799,7 @@ class Database {
                     shuffle($orderTargets);
                 }
 
+                $branchDailyRealized = 0.0;
                 for ($k = 0; $k < $numOrders; $k++) {
                     $orderSeq++;
                     $orderNumber = 'SD-' . $orderSeq;
@@ -815,37 +871,41 @@ class Database {
                         $pdfDessertMocktailIds = [29, 29, 30, 5, 5, 6, 11, 12, 28, 35, 36, 38, 42, 43, 51, 55, 57, 58, 58, 59, 60, 64];
 
                         $pickedIds = [];
-                        if ($targetSubtotal <= 900) {
-                            // Small counter/walk-in order (GHS 300 - 900): 2 distinct items with 1-5 qty each
+                        if ($targetSubtotal <= 800) {
+                            // Individual customer order (GHS 200.00 - 800.00): 2 distinct items with modest quantities
                             $pickedIds[] = $pdfDessertMocktailIds[array_rand($pdfDessertMocktailIds)];
-                            $secondPool = (mt_rand(1, 100) <= 50) ? $shakeHeroIds : $savoryHeroIds;
+                            $secondPool = ($targetSubtotal < 320)
+                                ? $pdfDessertMocktailIds
+                                : ((mt_rand(1, 100) <= 50) ? $shakeHeroIds : $savoryHeroIds);
                             $cand2 = $secondPool[array_rand($secondPool)];
                             if ($cand2 === $pickedIds[0]) {
-                                $cand2 = $pdfDessertMocktailIds[array_rand($pdfDessertMocktailIds)];
+                                $cand2 = $shakeHeroIds[array_rand($shakeHeroIds)];
                             }
                             $pickedIds[] = $cand2;
 
                             $m1Info = $menuCatalog[$pickedIds[0]];
                             $m2Info = $menuCatalog[$pickedIds[1]];
-                            $qty1 = max(1, (int)round(($targetSubtotal * 0.45) / $m1Info['price']));
+                            $maxQty1 = max(1, (int)floor((800.0 - $m2Info['price']) / $m1Info['price']));
+                            $qty1 = max(1, min($maxQty1, (int)round(($targetSubtotal * 0.45) / $m1Info['price'])));
                             $sub1 = round($qty1 * $m1Info['price'], 2);
-                            $remSmall = max(300.0 - $sub1, min(900.0 - $sub1, $targetSubtotal - $sub1));
+                            $remSmall = max(200.0 - $sub1, min(800.0 - $sub1, $targetSubtotal - $sub1));
                             $qty2 = max(1, (int)round($remSmall / $m2Info['price']));
-                            if (($sub1 + $qty2 * $m2Info['price']) > 900) {
-                                $qty2 = max(1, (int)floor((900 - $sub1) / $m2Info['price']));
+                            if (($sub1 + $qty2 * $m2Info['price']) > 800) {
+                                $qty2 = max(1, (int)floor((800 - $sub1) / $m2Info['price']));
                             }
-                            if (($sub1 + $qty2 * $m2Info['price']) < 300) {
-                                $qty2 = max(1, (int)ceil((300 - $sub1) / $m2Info['price']));
+                            if (($sub1 + $qty2 * $m2Info['price']) < 200) {
+                                $qty2 = max(1, (int)ceil((200 - $sub1) / $m2Info['price']));
                             }
                             $sub2 = round($qty2 * $m2Info['price'], 2);
                             $lineItemsToInsert[] = [$pickedIds[0], $m1Info, $qty1, $sub1];
                             $lineItemsToInsert[] = [$pickedIds[1], $m2Info, $qty2, $sub2];
                         } else {
-                            // Medium/group order: 4 distinct items balancing Savory Heroes, Shakes, and Cakes/Waffles/Mocktails
+                            // Medium/group order: 3 or 4 distinct items balancing Savory Heroes, Shakes, and Cakes/Waffles/Mocktails
+                            $desiredItemCount = ($targetSubtotal <= 1500) ? 3 : 4;
                             $pickedIds[] = $savoryHeroIds[array_rand($savoryHeroIds)];
                             $pickedIds[] = $shakeHeroIds[array_rand($shakeHeroIds)];
                             $guard = 0;
-                            while (count($pickedIds) < 4 && $guard < 25) {
+                            while (count($pickedIds) < $desiredItemCount && $guard < 25) {
                                 $guard++;
                                 $rPool = mt_rand(1, 100);
                                 if ($rPool <= 55) {
@@ -860,7 +920,7 @@ class Database {
                                 }
                             }
 
-                            $shares = [0.32, 0.28, 0.22, 0.18];
+                            $shares = ($desiredItemCount === 3) ? [0.40, 0.34, 0.26] : [0.32, 0.28, 0.22, 0.18];
                             $remainingSub = $targetSubtotal;
                             $numPicked = count($pickedIds);
                             for ($pIdx = 0; $pIdx < $numPicked; $pIdx++) {
@@ -913,7 +973,10 @@ class Database {
                             $li[2], '', $li[3], 'Plated'
                         ]);
                     }
+                    $branchDailyRealized += $totalAmt;
                 }
+                $branch3DaySales[$bId] += $branchDailyRealized;
+                $companyMarketWindowSales += $branchDailyRealized;
             }
 
             // Seed Operating Expenditures every 3 days across branches (pause regular stock expenses during Dechemso/Sawaba closures)
@@ -947,19 +1010,35 @@ class Database {
                 ]);
             }
             if ($dayOfYear % 3 === 0) {
-                $expBranchId = ($dayOfYear % 3) + 1;
                 foreach ([1, 2, 3] as $bId) {
+                    $windowSales = $branch3DaySales[$bId];
+                    $branch3DaySales[$bId] = 0.0;
+
                     if ($bId === 2 && $isSawabaClosurePeriod) {
                         continue; // Skip regular bulk branch expenses while Sawaba is closed
                     }
                     if ($bId === 3 && $isDechemsoBreakPeriod) {
                         continue; // Skip regular bulk branch expenses while Dechemso is on closure break
                     }
-                    $tpl = $expenseTemplates[($dayOfYear + $bId) % count($expenseTemplates)];
+
+                    if ($dayOfYear === 0 && $windowSales > 0) {
+                        $windowSales *= 3.0; // Normalize initial Jan 1 startup window to a 3-day pace
+                    }
+
+                    // Correlate food-prep & operating expenses directly with realized sales:
+                    // Higher sales -> higher rate (more frequent market ingredient trips); lower sales -> leaner rate
+                    $avgWindowDaily = $windowSales / 3.0;
+                    $highVolThreshold = ($year === 2026) ? 5400.0 : (($year === 2023) ? 18500.0 : 21000.0);
+                    $isBusyWindow = ($avgWindowDaily >= $highVolThreshold);
+                    $rateMilli = $isBusyWindow ? mt_rand(90, 108) : mt_rand(68, 82); // 9.0%-10.8% vs 6.8%-8.2% of realized 3-day sales
+                    $tplIdx = $isBusyWindow
+                        ? (($dayOfYear + $bId) % 4) // Busy periods skew directly to food/market prep supplies
+                        : (($dayOfYear + $bId) % count($expenseTemplates));
+                    $tpl = $expenseTemplates[$tplIdx];
+
                     $expSeq++;
                     $refNo = 'EXP-' . $expSeq;
-                    $scale = ($year === 2026) ? 0.72 : 1.0;
-                    $amt = round(mt_rand($tpl['min'], $tpl['max']) * $scale, 2);
+                    $amt = round(max(140.0, $windowSales * ($rateMilli / 1000.0)), 2);
                     $mgrId = $branchConfig[$bId]['manager'];
 
                     $insExp->execute([
@@ -971,7 +1050,7 @@ class Database {
                 }
             }
 
-            // Seed periodic "Other" miscellaneous expenses (no supplier/approval fields)
+            // Seed periodic "Other" miscellaneous expenses scaled to year & sales pace
             $dayOfMonth = (int)$currDate->format('j');
             if ($dayOfMonth === 6 || $dayOfMonth === 19 || $dayOfMonth === 28) {
                 $otherBranchId = (($month + $dayOfMonth) % 3) + 1;
@@ -980,7 +1059,7 @@ class Database {
                 }
                 $oTpl = $otherExpenseTemplates[($month + $dayOfMonth + $year) % count($otherExpenseTemplates)];
                 $expSeq++;
-                $scale = ($year === 2026) ? 0.85 : 1.0;
+                $scale = ($year === 2026) ? ($isRecentSlump ? 0.22 : 0.30) : 1.0;
                 $oAmt = round(mt_rand($oTpl['min'], $oTpl['max']) * $scale, 2);
                 $insExp->execute([
                     'EXP-' . $expSeq, $otherBranchId, $branchConfig[$otherBranchId]['manager'], 'Other',
@@ -989,24 +1068,31 @@ class Database {
             }
 
             // Seed Monthly Finance & Coffers Entries:
-            // 1) Market / Goods Withdrawals (~GHS 8,500+ to GHS 10,600 per month split across 2 market trips on day 3 and day 17)
-            // 2) Normal Withdrawals (on day 10 and day 25)
-            // 3) Periodic Manual Coffer Deposits (on day 14 of quarterly/event months)
+            // 1) Market / Goods Withdrawals scaled to trailing half-month company sales (up when sales surge, down when sales drop)
+            // 2) Normal Withdrawals (on day 10 and day 26)
+            // 3) Periodic Manual Coffer Deposits (on day 14 of even months)
             if ($dayOfMonth === 3) {
-                // First monthly market & ingredients purchase withdrawal (~GHS 4,600 - 5,600)
+                $mktSalesWindow = $companyMarketWindowSales;
+                $companyMarketWindowSales = 0.0;
+                if ($month === 1 && $dayOfMonthNum === 3 && $mktSalesWindow > 0) {
+                    $mktSalesWindow *= 4.8; // Normalize Jan 1-3 slice to half-month scale for every year
+                }
                 $cofferSeq++;
                 $mTpl = $marketWithdrawalTemplates[($month + $year) % count($marketWithdrawalTemplates)];
-                $mktAmt1 = (float)mt_rand(4600, 5600);
+                $mktRateBps = ($year === 2026 && $isRecentSlump) ? mt_rand(50, 58) : mt_rand(54, 65);
+                $mktAmt1 = round(max(950.0, $mktSalesWindow * ($mktRateBps / 10000.0)), 2);
                 $insCoffer->execute([
                     'COF-' . $cofferSeq, 1, 1, 'Withdrawal', 'Withdrawal for Goods / Market', $mTpl['channel'],
                     $mktAmt1, $mTpl['recipient'], $mTpl['desc'] . ' (First Monthly Market Trip)',
                     $dateStr, $dateStr . ' 07:45:00'
                 ]);
             } elseif ($dayOfMonth === 17) {
-                // Second monthly market & cooking supplies withdrawal (~GHS 4,100 - 5,200) -> Total monthly Market Withdrawal = GHS 8,700 - 10,800+
+                $mktSalesWindow = $companyMarketWindowSales;
+                $companyMarketWindowSales = 0.0;
                 $cofferSeq++;
                 $mTpl = $marketWithdrawalTemplates[($month + $year + 1) % count($marketWithdrawalTemplates)];
-                $mktAmt2 = (float)mt_rand(4100, 5200);
+                $mktRateBps = ($year === 2026 && $isRecentSlump) ? mt_rand(50, 58) : mt_rand(54, 65);
+                $mktAmt2 = round(max(900.0, $mktSalesWindow * ($mktRateBps / 10000.0)), 2);
                 $branchForMkt = (($month % 3) + 1);
                 if (($branchForMkt === 3 && $isDechemsoBreakPeriod) || ($branchForMkt === 2 && $isSawabaClosurePeriod)) {
                     $branchForMkt = 1; // Reroute bulk market run to Ayiduase while branch is closed/on break
@@ -1021,7 +1107,8 @@ class Database {
                 // Normal withdrawal #1 (Staff Welfare / Petty Cash / Utility Reserve)
                 $cofferSeq++;
                 $nTpl = $normalWithdrawalTemplates[($month) % count($normalWithdrawalTemplates)];
-                $normAmt = (float)mt_rand($nTpl['min'], $nTpl['max']);
+                $cofScale = ($year === 2026) ? ($isRecentSlump ? 0.24 : 0.34) : 1.0;
+                $normAmt = round((float)mt_rand($nTpl['min'], $nTpl['max']) * $cofScale, 2);
                 $branchForNorm = (($month + 1) % 3) + 1;
                 if ($branchForNorm === 3 && $isDechemsoBreakPeriod) {
                     $branchForNorm = 2;
@@ -1037,7 +1124,8 @@ class Database {
                 // Normal withdrawal #2 (Owner Drawing / Bank Reserve Sweep)
                 $cofferSeq++;
                 $nTpl = $normalWithdrawalTemplates[0];
-                $normAmt2 = (float)mt_rand(3800, 6200);
+                $cofScale = ($year === 2026) ? ($isRecentSlump ? 0.24 : 0.34) : 1.0;
+                $normAmt2 = round((float)mt_rand(3800, 6200) * $cofScale, 2);
                 $insCoffer->execute([
                     'COF-' . $cofferSeq, 1, 1, 'Withdrawal', 'Normal Withdrawal', 'Bank Transfer',
                     $normAmt2, $nTpl['recipient'], $nTpl['desc'],
@@ -1046,7 +1134,8 @@ class Database {
             } elseif ($dayOfMonth === 14 && ($month % 2 === 0)) {
                 // Periodic Manual Coffer Deposit (Event catering advance / owner float injection)
                 $cofferSeq++;
-                $depAmt = (float)mt_rand(6000, 15000);
+                $cofScale = ($year === 2026) ? 0.35 : 1.0;
+                $depAmt = round((float)mt_rand(6000, 15000) * $cofScale, 2);
                 $insCoffer->execute([
                     'COF-' . $cofferSeq, 1, 1, 'Deposit', 'Manual Coffer Deposit', 'MoMo',
                     $depAmt, 'Hajia Rabi Adam / VIP Event Catering Advance',

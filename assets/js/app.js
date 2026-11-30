@@ -144,6 +144,177 @@ const LiterosApp = (() => {
         return ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.Waiter;
     }
 
+    let activeFetchCount = 0;
+    const API_LOADING_LABELS = {
+        bootstrap: ['Loading Restaurant Database...', 'Fetching menu, tables, branches, staff & recent orders'],
+        reports_query: ['Computing Financial Reports & BI...', 'Aggregating historical sales, COGS, staff & expenditures'],
+        order_items: ['Loading Order Receipt...', 'Fetching line items from database'],
+        create_order: ['Processing POS Order...', 'Saving transaction & firing kitchen ticket'],
+        settle_order: ['Settling Order Payment...', 'Updating transaction & table status'],
+        save_expenditure: ['Saving Expenditure Voucher...', 'Recording operating expense to database'],
+        save_coffer_entry: ['Saving Coffers Entry...', 'Updating treasury coffers ledger'],
+        reset_demo: ['Re-seeding Historical Database...', 'Generating 2023–2026 sales & expenditure records']
+    };
+
+    function showGlobalPreloader(title = 'Fetching Database Contents...', sub = 'Please wait while records and analytics load') {
+        const el = document.getElementById('globalFetchPreloader');
+        const titleEl = document.getElementById('globalFetchPreloaderTitle');
+        const subEl = document.getElementById('globalFetchPreloaderSub');
+        if (titleEl) titleEl.textContent = title;
+        if (subEl) subEl.textContent = sub;
+        if (el) el.classList.remove('hidden');
+    }
+
+    function hideGlobalPreloader() {
+        const el = document.getElementById('globalFetchPreloader');
+        if (el) el.classList.add('hidden');
+    }
+
+    function buildTablePreloaderHtml(colspan, message = 'Loading records from database...', rows = 5) {
+        let skeletonRows = '';
+        for (let r = 0; r < rows; r++) {
+            skeletonRows += `
+                <tr class="border-b border-white/5">
+                    <td colspan="${colspan}" class="py-2.5 px-4">
+                        <div class="h-6 w-full literos-shimmer"></div>
+                    </td>
+                </tr>
+            `;
+        }
+        return `
+            <tr class="border-b border-white/10">
+                <td colspan="${colspan}" class="py-4 px-4">
+                    <div class="flex items-center justify-center gap-2.5 text-xs font-bold text-amber-400">
+                        <i class="fa-solid fa-circle-notch fa-spin text-sm"></i>
+                        <span>${escapeHtml(message)}</span>
+                    </div>
+                </td>
+            </tr>
+            ${skeletonRows}
+        `;
+    }
+
+    function buildCardGridPreloaderHtml(count = 6, heightClass = 'h-36', message = 'Loading database items...') {
+        let cards = '';
+        for (let i = 0; i < count; i++) {
+            cards += `
+                <div class="glass-panel rounded-2xl p-4 border border-white/10 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="h-4 w-24 literos-shimmer"></div>
+                        <div class="h-4 w-14 literos-shimmer"></div>
+                    </div>
+                    <div class="${heightClass} w-full literos-shimmer"></div>
+                    <div class="h-4 w-3/4 literos-shimmer"></div>
+                </div>
+            `;
+        }
+        return `
+            <div class="col-span-full py-2 px-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center gap-2.5 text-xs font-semibold text-amber-300">
+                <i class="fa-solid fa-circle-notch fa-spin text-amber-400"></i>
+                <span>${escapeHtml(message)}</span>
+            </div>
+            ${cards}
+        `;
+    }
+
+    function setChartLoadingState(isLoading) {
+        const chartIds = ['repDailyTrendChart', 'repPaymentChart', 'repOrderTypeChart', 'repCategoryChart', 'repFootTrafficHourlyChart', 'repFootTrafficDowChart'];
+        chartIds.forEach(id => {
+            const canvas = document.getElementById(id);
+            const parent = canvas?.parentElement;
+            if (!parent) return;
+            parent.classList.add('relative');
+            let overlay = parent.querySelector('.literos-chart-loader');
+            if (isLoading) {
+                if (!overlay) {
+                    overlay = document.createElement('div');
+                    overlay.className = 'literos-chart-loader';
+                    overlay.innerHTML = `
+                        <i class="fa-solid fa-circle-notch fa-spin text-amber-400 text-xl"></i>
+                        <span class="text-xs font-bold text-slate-300">Loading chart analytics...</span>
+                    `;
+                    parent.appendChild(overlay);
+                }
+                overlay.classList.remove('hidden');
+            } else if (overlay) {
+                overlay.classList.add('hidden');
+            }
+        });
+    }
+
+    function renderBootstrapSkeletons() {
+        const posGrid = document.getElementById('posMenuGrid');
+        if (posGrid && state.menuItems.length === 0) {
+            posGrid.innerHTML = buildCardGridPreloaderHtml(8, 'h-24', 'Fetching menu dishes & categories from database...');
+        }
+        const kdsGrid = document.getElementById('kdsGrid');
+        if (kdsGrid && state.orders.length === 0) {
+            kdsGrid.innerHTML = buildCardGridPreloaderHtml(4, 'h-32', 'Fetching live kitchen display tickets...');
+        }
+        const tablesGrid = document.getElementById('tablesGrid');
+        if (tablesGrid && state.tables.length === 0) {
+            tablesGrid.innerHTML = buildCardGridPreloaderHtml(6, 'h-28', 'Loading branch floor plan & table statuses...');
+        }
+        const salesBody = document.getElementById('salesTableBody');
+        if (salesBody && state.orders.length === 0) {
+            salesBody.innerHTML = buildTablePreloaderHtml(9, 'Loading recent branch sales & checks...', 6);
+        }
+        const expBody = document.getElementById('expendituresTableBody');
+        if (expBody && state.expenditures.length === 0) {
+            expBody.innerHTML = buildTablePreloaderHtml(8, 'Loading operating expenditure vouchers...', 6);
+        }
+        const cofBody = document.getElementById('coffersTableBody');
+        if (cofBody && state.coffers.length === 0) {
+            cofBody.innerHTML = buildTablePreloaderHtml(10, 'Loading finance & treasury coffers ledger...', 6);
+        }
+        const kpiShimmer = `<span class="inline-block h-6 w-28 literos-shimmer align-middle"></span>`;
+        ['expKpiTotal', 'expKpiMomo', 'expKpiCash', 'expKpi2026',
+         'cofKpiTotalRevenue', 'cofKpiManualDeposits', 'cofKpiGrossInflow',
+         'cofKpiGoodsWithdrawals', 'cofKpiNormalWithdrawals', 'cofKpiNetBalance'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el && state.branches.length === 0) el.innerHTML = kpiShimmer;
+        });
+    }
+
+    function renderReportsSkeletons() {
+        const kpiShimmer = `<span class="inline-block h-6 w-28 literos-shimmer align-middle"></span>`;
+        const subShimmer = `<span class="inline-block h-3.5 w-36 literos-shimmer align-middle"></span>`;
+        ['repKpiGrossRevenue', 'repKpiNetSales', 'repKpiGrossProfit', 'repKpiTaxService', 'repKpiTips', 'repKpiOrdersCount',
+         'repFtPhysicalVisitors', 'repFtDailyAvg', 'repFtPeakWindow', 'repFtPartySpend'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = kpiShimmer;
+        });
+        ['repKpiPaidSplit', 'repKpiDiscounts', 'repKpiMarginPct', 'repKpiTaxBreakdown', 'repKpiGuestsCount', 'repKpiAvgCheck',
+         'repFtPhysicalSub', 'repFtDailySub', 'repFtPeakSub', 'repFtPartySub'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerHTML = subShimmer;
+        });
+
+        setChartLoadingState(true);
+
+        const ftBody = document.getElementById('repFootTrafficTableBody');
+        if (ftBody) {
+            ftBody.innerHTML = buildTablePreloaderHtml(8, 'Detecting branch & weekday foot traffic from POS transactions...', 5);
+        }
+
+        const itemsBody = document.getElementById('repTopItemsTableBody');
+        if (itemsBody) {
+            itemsBody.innerHTML = buildTablePreloaderHtml(5, 'Aggregating item-level sales & COGS profit breakdown...', 6);
+        }
+        const staffBody = document.getElementById('repStaffPerformanceBody');
+        if (staffBody) {
+            staffBody.innerHTML = buildTablePreloaderHtml(5, 'Aggregating personnel sales & commission performance...', 6);
+        }
+        const txBody = document.getElementById('repTransactionsTableBody');
+        if (txBody) {
+            txBody.innerHTML = buildTablePreloaderHtml(12, 'Fetching filtered transactions ledger from database...', 8);
+        }
+        const badge = document.getElementById('repTransactionsCountBadge');
+        if (badge) {
+            badge.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin text-amber-400 mr-1.5"></i>Loading transactions...`;
+        }
+    }
+
     async function api(action, payload = null, queryParams = '') {
         const actorId = state.activeStaff?.id || 0;
         const actorParam = actorId ? `&actor_staff_id=${actorId}` : '';
@@ -162,12 +333,23 @@ const LiterosApp = (() => {
             }
             : { method: 'GET' };
 
-        const res = await fetch(url, options);
-        const data = await res.json();
-        if (!res.ok || data.ok === false) {
-            throw new Error(data.error || 'Request failed');
+        const [loadTitle, loadSub] = API_LOADING_LABELS[action] || ['Syncing with Database...', 'Processing request'];
+        activeFetchCount++;
+        showGlobalPreloader(loadTitle, loadSub);
+
+        try {
+            const res = await fetch(url, options);
+            const data = await res.json();
+            if (!res.ok || data.ok === false) {
+                throw new Error(data.error || 'Request failed');
+            }
+            return data;
+        } finally {
+            activeFetchCount = Math.max(0, activeFetchCount - 1);
+            if (activeFetchCount === 0) {
+                hideGlobalPreloader();
+            }
         }
-        return data;
     }
 
     function money(val) {
@@ -336,6 +518,7 @@ const LiterosApp = (() => {
     }
 
     async function loadBootstrap(branchId = state.activeBranchId) {
+        renderBootstrapSkeletons();
         try {
             const data = await api('bootstrap', null, `&branch_id=${branchId}`);
             state.appEnv = data.app_env || state.appEnv;
@@ -1546,7 +1729,7 @@ const LiterosApp = (() => {
         toast('Expenditures ledger exported to CSV');
     }
 
-    function viewReceipt(orderId) {
+    async function viewReceipt(orderId) {
         let ord = state.orders.find(o => Number(o.id) === Number(orderId));
         if (!ord && latestReportData && Array.isArray(latestReportData.transactions)) {
             ord = latestReportData.transactions.find(o => Number(o.id) === Number(orderId));
@@ -1556,6 +1739,24 @@ const LiterosApp = (() => {
         const branch = state.branches.find(b => Number(b.id) === Number(ord.branch_id)) || getActiveBranch();
 
         const container = document.getElementById('receiptModalContent');
+        document.getElementById('receiptModal').classList.remove('hidden');
+
+        if (!Array.isArray(ord.items)) {
+            container.innerHTML = `
+                <div class="py-10 text-center space-y-3">
+                    <i class="fa-solid fa-circle-notch fa-spin text-amber-500 text-2xl"></i>
+                    <div class="text-xs font-bold text-slate-700">Loading receipt items from database...</div>
+                </div>
+            `;
+            try {
+                const res = await api('order_items', null, `&order_id=${encodeURIComponent(ord.id)}`);
+                ord.items = res.items || [];
+            } catch (err) {
+                toast(err.message, 'error');
+                ord.items = [];
+            }
+        }
+
         container.innerHTML = `
             <div class="text-center border-b-2 border-dashed border-slate-300 pb-3 mb-3">
                 <div class="text-lg font-extrabold tracking-tight uppercase">${escapeHtml(comp.name || 'Literos Restaurant')}</div>
@@ -1648,7 +1849,7 @@ const LiterosApp = (() => {
         };
 
         setEl('cofKpiTotalRevenue', money(s.total_paid_revenue || 0));
-        setEl('cofKpiRevenueSub', `${(s.paid_orders_count || 0).toLocaleString()} paid orders (2024–2026)`);
+        setEl('cofKpiRevenueSub', `${(s.paid_orders_count || 0).toLocaleString()} paid orders (2023–2026)`);
 
         setEl('cofKpiManualDeposits', `+${money(s.manual_deposits || 0)}`);
         setEl('cofKpiManualDepositsSub', `${(s.deposits_count || 0).toLocaleString()} manual additions`);
@@ -2947,6 +3148,9 @@ const LiterosApp = (() => {
             const past = new Date(now.getTime() - 30 * 86400000);
             fromEl.value = fmt(past);
             toEl.value = fmt(now);
+        } else if (preset === '2023') {
+            fromEl.value = '2023-01-01';
+            toEl.value = '2023-12-31';
         } else if (preset === '2024') {
             fromEl.value = '2024-01-01';
             toEl.value = '2024-12-31';
@@ -2988,6 +3192,8 @@ const LiterosApp = (() => {
             search: document.getElementById('repSearchInput')?.value || ''
         });
 
+        renderReportsSkeletons();
+
         try {
             const data = await api('reports_query', null, '&' + params.toString());
             latestReportData = data;
@@ -2997,6 +3203,8 @@ const LiterosApp = (() => {
             renderReportTables(data);
         } catch (err) {
             toast(err.message, 'error');
+        } finally {
+            setChartLoadingState(false);
         }
     }
 
@@ -3019,6 +3227,38 @@ const LiterosApp = (() => {
 
         document.getElementById('repKpiOrdersCount').textContent = `${k.valid_orders.toLocaleString()} orders`;
         document.getElementById('repKpiAvgCheck').textContent = `${k.total_guests.toLocaleString()} guests • Avg: ${money(k.avg_order_value)}`;
+
+        // Foot Traffic & Store Visitor Intelligence KPIs
+        const ft = latestReportData?.foot_traffic || {};
+        const physicalVis = Number(ft.in_store_visitors ?? k.in_store_visitors ?? k.total_guests ?? 0);
+        const estDoorFootfall = Number(ft.estimated_walk_in_footfall ?? k.estimated_walk_in_footfall ?? Math.round(physicalVis * 1.12));
+        const dineInVis = Number(ft.dine_in_visitors ?? 0);
+        const takeawayVis = Number(ft.takeaway_visitors ?? 0);
+        const dailyFtAvg = Number(ft.avg_daily_foot_traffic ?? k.avg_daily_foot_traffic ?? 0);
+        const partySize = Number(ft.avg_party_size ?? k.avg_party_size ?? 0);
+        const spendPerVis = Number(ft.spend_per_visitor ?? k.spend_per_visitor ?? 0);
+
+        const elPhys = document.getElementById('repFtPhysicalVisitors');
+        if (elPhys) elPhys.textContent = `${physicalVis.toLocaleString()} visitors`;
+        const elPhysSub = document.getElementById('repFtPhysicalSub');
+        if (elPhysSub) elPhysSub.textContent = `Est. Door Footfall: ${estDoorFootfall.toLocaleString()} • All Guests: ${Number(k.total_guests || 0).toLocaleString()}`;
+
+        const elDaily = document.getElementById('repFtDailyAvg');
+        if (elDaily) elDaily.textContent = `${dailyFtAvg.toLocaleString()} visitors / day`;
+        const elDailySub = document.getElementById('repFtDailySub');
+        if (elDailySub) elDailySub.textContent = `Dine-In: ${dineInVis.toLocaleString()} • Counter Walk-Ins: ${takeawayVis.toLocaleString()}`;
+
+        const elPeak = document.getElementById('repFtPeakWindow');
+        if (elPeak) elPeak.textContent = ft.peak_hour_label || '18:00 – 19:00';
+        const elPeakSub = document.getElementById('repFtPeakSub');
+        if (elPeakSub) {
+            elPeakSub.textContent = `Busiest Day: ${ft.peak_dow_name || 'Sunday'} (${Number(ft.peak_dow_avg_visitors || 0).toLocaleString()} visitors/day)`;
+        }
+
+        const elParty = document.getElementById('repFtPartySpend');
+        if (elParty) elParty.textContent = `${partySize.toFixed(1)} guests / order`;
+        const elPartySub = document.getElementById('repFtPartySub');
+        if (elPartySub) elPartySub.textContent = `Avg Spend: ${money(spendPerVis)} / visitor`;
     }
 
     function renderReportCharts(data) {
@@ -3177,9 +3417,129 @@ const LiterosApp = (() => {
                 }
             });
         }
+
+        // 5. Hourly Store Foot Traffic Wave Chart (10:00 - 22:00)
+        const ftHourCtx = document.getElementById('repFootTrafficHourlyChart')?.getContext('2d');
+        if (ftHourCtx) {
+            if (reportCharts.footTrafficHourly) reportCharts.footTrafficHourly.destroy();
+            const activeHours = (data.hourly_trend || []).filter(h => h.hour >= 9 && h.hour <= 22);
+            reportCharts.footTrafficHourly = new Chart(ftHourCtx, {
+                type: 'bar',
+                data: {
+                    labels: activeHours.map(h => h.label),
+                    datasets: [
+                        {
+                            label: 'Dine-In Guests',
+                            data: activeHours.map(h => Number(h.dine_in_visitors || 0)),
+                            backgroundColor: 'rgba(245, 158, 11, 0.82)',
+                            borderRadius: 5
+                        },
+                        {
+                            label: 'Takeaway Counter Walk-Ins',
+                            data: activeHours.map(h => Number(h.takeaway_visitors || 0)),
+                            backgroundColor: 'rgba(6, 182, 212, 0.82)',
+                            borderRadius: 5
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } }
+                    },
+                    scales: {
+                        x: { stacked: true, grid: { color: gridColor } },
+                        y: { stacked: true, grid: { color: gridColor }, beginAtZero: true }
+                    }
+                }
+            });
+        }
+
+        // 6. Day-of-Week Average Foot Traffic Chart (Mon - Sun)
+        const ftDowCtx = document.getElementById('repFootTrafficDowChart')?.getContext('2d');
+        if (ftDowCtx) {
+            if (reportCharts.footTrafficDow) reportCharts.footTrafficDow.destroy();
+            const dowList = data.foot_traffic?.by_day_of_week || [];
+            reportCharts.footTrafficDow = new Chart(ftDowCtx, {
+                type: 'bar',
+                data: {
+                    labels: dowList.map(d => d.day_name.slice(0, 3)),
+                    datasets: [
+                        {
+                            label: 'Avg Physical Visitors / Day',
+                            data: dowList.map(d => Number(d.avg_daily_visitors || 0)),
+                            backgroundColor: 'rgba(16, 185, 129, 0.82)',
+                            borderRadius: 6
+                        },
+                        {
+                            label: 'Avg Orders / Day',
+                            data: dowList.map(d => Number(d.avg_daily_orders || 0)),
+                            type: 'line',
+                            borderColor: '#f59e0b',
+                            backgroundColor: 'rgba(245, 158, 11, 0.25)',
+                            tension: 0.35,
+                            fill: false
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } }
+                    },
+                    scales: {
+                        x: { grid: { color: gridColor } },
+                        y: { grid: { color: gridColor }, beginAtZero: true }
+                    }
+                }
+            });
+        }
     }
 
     function renderReportTables(data) {
+        // 0. Foot Traffic Breakdown Table (By Branch & By Day of Week)
+        const ftBody = document.getElementById('repFootTrafficTableBody');
+        if (ftBody) {
+            const branches = data.branch_performance || [];
+            const dowRows = (data.foot_traffic?.by_day_of_week || []).filter(d => Number(d.orders_count || 0) > 0);
+            if (branches.length === 0 && dowRows.length === 0) {
+                ftBody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-xs text-slate-500">No foot traffic records in selected range</td></tr>`;
+            } else {
+                const branchHtml = branches.map(b => `
+                    <tr class="border-b border-white/5 bg-amber-500/[0.04] hover:bg-amber-500/[0.08]">
+                        <td class="py-2 px-3.5 text-xs font-bold text-amber-300">
+                            <i class="fa-solid fa-store mr-1.5"></i>${escapeHtml(b.branch_name || b.branch_code)}
+                        </td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs font-semibold text-white">${Number(b.orders_count || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs font-extrabold text-amber-300">${Number(b.in_store_visitors || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-emerald-300">${Number(b.dine_in_visitors || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-cyan-300">${Number(b.takeaway_visitors || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs font-bold text-white">${Number(b.avg_daily_foot_traffic || 0).toLocaleString()} / day</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-slate-300">${Number(b.avg_party_size || 0).toFixed(1)} guests</td>
+                        <td class="py-2 px-3.5 text-right font-mono-num text-xs font-bold text-emerald-400">${money(b.spend_per_visitor || 0)}</td>
+                    </tr>
+                `).join('');
+
+                const dowHtml = dowRows.map(d => `
+                    <tr class="border-b border-white/5 hover:bg-white/[0.02]">
+                        <td class="py-2 px-3.5 text-xs font-semibold text-white">
+                            <i class="fa-regular fa-calendar-check text-cyan-400 mr-1.5"></i>${escapeHtml(d.day_name)}
+                        </td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-slate-300">${Number(d.orders_count || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs font-bold text-white">${Number(d.in_store_visitors || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-emerald-300">${Number(d.dine_in_visitors || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-cyan-300">${Number(d.takeaway_visitors || 0).toLocaleString()}</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs font-bold text-amber-300">${Number(d.avg_daily_visitors || 0).toLocaleString()} / day</td>
+                        <td class="py-2 px-3.5 text-center font-mono-num text-xs text-slate-300">${Number(d.avg_party_size || 0).toFixed(1)} guests</td>
+                        <td class="py-2 px-3.5 text-right font-mono-num text-xs font-semibold text-white">${money(d.spend_per_visitor || 0)}</td>
+                    </tr>
+                `).join('');
+
+                ftBody.innerHTML = branchHtml + dowHtml;
+            }
+        }
         // 1. Top Selling Dishes Table
         const itemsBody = document.getElementById('repTopItemsTableBody');
         if (itemsBody) {
@@ -3526,17 +3886,202 @@ const LiterosApp = (() => {
         });
         const includeCustomer = document.getElementById('expColCustomer')?.checked !== false;
         const includePersonnel = document.getElementById('expColPersonnel')?.checked !== false;
-        return { tables, includeCustomer, includePersonnel };
+        const includeNda = document.getElementById('expIncludeNdaCover')?.checked !== false;
+        const buyerName = (document.getElementById('expBuyerRecipientName')?.value || '').trim();
+        return { tables, includeCustomer, includePersonnel, includeNda, buyerName };
+    }
+
+    function getNdaLetterDetails(buyerNameInput = '') {
+        const comp = state.company || {};
+        const compName = comp.name || 'Shakes and Dessert';
+        const ownerName = comp.owner_name || 'Hajia Rabi Adam';
+        const address = comp.address || 'Ayeduasi Market, Sawaba Junction & Dichemso, Kumasi, Ghana';
+        const phone = comp.phone || '054 661 3197 / 050 064 9477';
+        const email = comp.email || 'hajia.rabi@shakesanddessertgh.com';
+        const fromDate = document.getElementById('repFromDate')?.value || '2023-01-01';
+        const toDate = document.getElementById('repToDate')?.value || '2026-11-14';
+        const recipient = (buyerNameInput || document.getElementById('expBuyerRecipientName')?.value || '').trim()
+            || 'Prospective Buyer / Authorized M&A Due Diligence Recipient';
+        const issueDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+        const docRef = `SD-NDA-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}`;
+
+        const clauses = [
+            ['1. Purpose & Scope of Confidential Disclosure',
+             `The attached yearly and historical financial reports (${fromDate} to ${toDate}), covering all three Kumasi branches of ${compName} — Ayeduasi Market Branch (KSI-AYI), Sawaba Junction Branch (KSI-SAW), and Dichemso Branch (KSI-DEC) — including gross revenue, dish-level sales & COGS profit margins, operating expenditures, treasury coffers, staff records, and customer transaction ledgers ("Confidential Information"), are disclosed strictly and exclusively for evaluating a potential acquisition or investment in ${compName}.`],
+            ['2. Strict Non-Disclosure & Access Restriction',
+             'The Recipient agrees to hold all attached reports and financial figures in the strictest confidence. Access shall be restricted solely to the Prospective Buyer and its directly authorized legal or financial advisors who are bound by professional obligations of confidentiality. No part of these documents may be shared with third parties, competitors, unauthorized staff, or the general public.'],
+            ['3. Absolute Prohibition on Social Media, Online & Electronic Leaks',
+             'The Recipient is STRICTLY PROHIBITED from uploading, posting, screenshotting, forwarding, publishing, or discussing any part of these sales reports, branch revenues, pricing/cost margins, or company documents on any social media platform (including WhatsApp, TikTok, Instagram, Facebook, X/Twitter, Snapchat, YouTube, Telegram, blogs, or websites) or public/cloud forums, whether during or after acquisition discussions.'],
+            ['4. Non-Use, Non-Circumvention & Staff/Supplier Protection',
+             `The Recipient shall not use any disclosed sales data, recipes, menu cost structures, supplier relationships, or personnel records to compete with, undercut, solicit staff from, or commercially disadvantage ${compName} or any of its branches.`],
+            ['5. Return or Certified Destruction of Records',
+             `If acquisition discussions conclude without a definitive purchase agreement, or upon written request by ${ownerName}, the Recipient must immediately delete, destroy, or return all digital and printed copies (including PDF, Excel, CSV, and email attachments) of these reports within forty-eight (48) hours and confirm destruction in writing.`],
+            ['6. Legal Remedies & Governing Law (Republic of Ghana)',
+             `Any unauthorized leak, online publication, or breach of this Confidentiality & Non-Disclosure Notice will cause immediate and irreparable commercial harm to ${compName}, entitling the Company and its Owner to immediate injunctive relief, full financial damages, and legal prosecution under the laws of the Republic of Ghana.`]
+        ];
+
+        return {
+            compName,
+            ownerName,
+            address,
+            phone,
+            email,
+            fromDate,
+            toDate,
+            recipient,
+            issueDate,
+            docRef,
+            clauses
+        };
+    }
+
+    function renderNdaCoverPageOnJsPdf(doc, buyerNameInput = '', isLandscape = false) {
+        const nda = getNdaLetterDetails(buyerNameInput);
+        const pageW = doc.internal.pageSize.getWidth();
+        const margin = 36;
+        const contentW = pageW - margin * 2;
+
+        // Top Header Banner
+        doc.setFillColor(15, 23, 42);
+        doc.rect(0, 0, pageW, 76, 'F');
+        doc.setFillColor(245, 158, 11);
+        doc.rect(0, 76, pageW, 3.5, 'F');
+
+        doc.setTextColor(248, 250, 252);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(15);
+        doc.text(`${nda.compName.toUpperCase()} — CONFIDENTIALITY & NON-DISCLOSURE COVER LETTER (NDA)`, margin, 26);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(251, 191, 36);
+        doc.text(`M&A Due Diligence Financial Disclosure  |  Branches: Ayeduasi Market • Sawaba Junction • Dichemso (Kumasi, Ghana)`, margin, 44);
+
+        doc.setTextColor(203, 213, 225);
+        doc.setFontSize(8.2);
+        doc.text(`Ref: ${nda.docRef}  |  Date: ${nda.issueDate}  |  Owner: ${nda.ownerName}  |  Contact: ${nda.phone} / ${nda.email}`, margin, 61);
+
+        // Red Confidential Warning Ribbon
+        let y = 92;
+        doc.setFillColor(254, 242, 242);
+        doc.setDrawColor(225, 29, 72);
+        doc.roundedRect(margin, y, contentW, 30, 4, 4, 'FD');
+        doc.setTextColor(190, 18, 60);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.8);
+        doc.text('STRICTLY PRIVATE & CONFIDENTIAL — DO NOT FORWARD, SCREENSHOT, OR PUBLISH ON SOCIAL MEDIA / ONLINE', margin + 10, y + 13);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(136, 19, 55);
+        doc.text(`Recipient: ${nda.recipient}   |   Covered Financial Reports Period: ${nda.fromDate} to ${nda.toDate} (All 3 Kumasi Branches)`, margin + 10, y + 24);
+
+        y += 42;
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.text('RE: MANDATORY NON-DISCLOSURE & CONFIDENTIALITY UNDERTAKING FOR COMPANY ACQUISITION DUE DILIGENCE', margin, y);
+
+        y += 13;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.3);
+        doc.setTextColor(51, 65, 85);
+        const intro = `Dear ${nda.recipient}, enclosed with this letter are the official historical and yearly sales, expenditure, and operational financial reports of ${nda.compName} across all three branches (Ayeduasi Market, Sawaba Junction, and Dichemso). By opening, viewing, retaining, or evaluating these documents, you unconditionally agree to the following legally binding confidentiality and non-disclosure obligations:`;
+        const introLines = doc.splitTextToSize(intro, contentW);
+        doc.text(introLines, margin, y);
+        y += introLines.length * 10.5 + 4;
+
+        // Clauses Table via autoTable for crisp layout on both Portrait & Landscape
+        doc.autoTable({
+            startY: y,
+            margin: { left: margin, right: margin },
+            theme: 'grid',
+            headStyles: { fillColor: [30, 41, 59], textColor: [248, 250, 252], fontSize: 8.2, fontStyle: 'bold', cellPadding: 4.5 },
+            bodyStyles: { fontSize: isLandscape ? 7.6 : 8.1, textColor: [15, 23, 42], cellPadding: isLandscape ? 4 : 5.5, valign: 'top' },
+            columnStyles: {
+                0: { cellWidth: isLandscape ? 195 : 145, fontStyle: 'bold', fillColor: [248, 250, 252] },
+                1: { cellWidth: 'auto' }
+            },
+            head: [['Confidentiality Clause', 'Binding Obligation & Restriction']],
+            body: nda.clauses
+        });
+
+        let sigY = doc.lastAutoTable.finalY + (isLandscape ? 14 : 22);
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.text('ACKNOWLEDGMENT & EXECUTION BY DISCLOSING OWNER AND PROSPECTIVE BUYER / RECIPIENT:', margin, sigY);
+
+        sigY += 8;
+        doc.autoTable({
+            startY: sigY,
+            margin: { left: margin, right: margin },
+            theme: 'grid',
+            headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontSize: 8, fontStyle: 'bold', cellPadding: 4 },
+            bodyStyles: { fontSize: 7.8, textColor: [15, 23, 42], cellPadding: isLandscape ? 4 : 5.5 },
+            head: [[`For & On Behalf of Disclosing Company (${nda.compName})`, 'Accepted & Agreed by Prospective Buyer / Recipient']],
+            body: [
+                [`Authorized Discloser: ${nda.ownerName} (Executive Owner)`, `Recipient / Buyer Name: ${nda.recipient}`],
+                [`Branches Covered: Ayeduasi Market • Sawaba Junction • Dichemso`, 'Authorized Signatory & Title: _______________________________'],
+                [`Signature: Signed Electronically (${nda.ownerName})   Date: ${nda.issueDate}`, 'Signature & Company Stamp: ___________________  Date: ___________']
+            ]
+        });
+    }
+
+    function exportStandaloneNdaPdf() {
+        const JsPdfCtor = window.jspdf?.jsPDF;
+        if (!JsPdfCtor) {
+            toast('PDF library unavailable offline — please check your connection', 'warning');
+            return;
+        }
+        const buyerName = (document.getElementById('expBuyerRecipientName')?.value || '').trim();
+        const doc = new JsPdfCtor({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+        renderNdaCoverPageOnJsPdf(doc, buyerName, false);
+
+        const pageW = doc.internal.pageSize.getWidth();
+        const pageH = doc.internal.pageSize.getHeight();
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(190, 18, 60);
+        doc.text('STRICTLY CONFIDENTIAL — SUBJECT TO NDA • DO NOT DISTRIBUTE OR POST ON SOCIAL MEDIA', 36, pageH - 18);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(100, 116, 139);
+        doc.text('Page 1 of 1', pageW - 36, pageH - 18, { align: 'right' });
+
+        const compName = state.company?.name || 'Shakes and Dessert';
+        const slug = compName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'shakes_and_dessert';
+        doc.save(`${slug}_NDA_confidentiality_cover_letter_${new Date().toISOString().slice(0, 10)}.pdf`);
+        toast('Downloaded M&A Confidentiality & NDA Cover Letter (PDF)');
     }
 
     function buildReportExportDatasets(opts, currencyFmtFn) {
         const selected = new Set(opts?.tables || ['kpis', 'branches', 'payments', 'items', 'staff', 'expenditures', 'transactions']);
         const includeCustomer = opts?.includeCustomer !== false;
         const includePersonnel = opts?.includePersonnel !== false;
+        const includeNda = opts?.includeNda !== false;
 
         const k = latestReportData.kpis || {};
         const fmt = currencyFmtFn || ((v) => Number(v || 0).toFixed(2));
         const datasets = [];
+
+        if (includeNda && opts?.forTabular) {
+            const nda = getNdaLetterDetails(opts?.buyerName || '');
+            datasets.push({
+                key: 'nda_cover',
+                title: `${nda.compName} — Strictly Confidential M&A Non-Disclosure Notice (NDA)`,
+                sheetName: 'NDA & Confidentiality',
+                headColor: [190, 18, 60],
+                head: ['Clause / Section', 'Binding Confidentiality & Non-Disclosure Terms'],
+                rows: [
+                    ['Document Reference', `${nda.docRef} (Issued: ${nda.issueDate})`],
+                    ['Disclosing Company', `${nda.compName} — Owner: ${nda.ownerName} (${nda.address})`],
+                    ['Covered Branches', 'All 3 Branches: Ayeduasi Market (KSI-AYI), Sawaba Junction (KSI-SAW), and Dichemso (KSI-DEC)'],
+                    ['Prospective Buyer / Recipient', nda.recipient],
+                    ['Covered Financial Period', `${nda.fromDate} to ${nda.toDate}`],
+                    ['Strict Social Media Warning', 'STRICTLY CONFIDENTIAL: Do NOT upload, screenshot, forward, or publish any part of this report on social media or online.'],
+                    ...nda.clauses
+                ]
+            });
+        }
 
         if (selected.has('kpis')) {
             datasets.push({
@@ -3560,15 +4105,48 @@ const LiterosApp = (() => {
             if (branches.length > 0) {
                 datasets.push({
                     key: 'branches',
-                    title: 'Branch Performance Summary',
+                    title: 'Branch Performance & Foot Traffic Summary',
                     sheetName: 'Branch Summary',
                     headColor: [180, 83, 9],
-                    head: ['Branch', 'Orders', 'Gross Revenue', 'Expenditures', 'Share %'],
+                    head: ['Branch', 'Orders', 'Physical Visitors', 'Avg Visitors/Day', 'Gross Revenue', 'Expenditures', 'Share %'],
                     rows: branches.map(b => {
                         const rev = Number(b.gross_revenue || 0);
                         const share = k.gross_revenue > 0 ? ((rev / k.gross_revenue) * 100).toFixed(1) + '%' : '0.0%';
-                        return [b.branch_name || b.branch_code || 'Branch', Number(b.orders_count || 0), fmt(rev), fmt(b.expenditures || 0), share];
+                        return [
+                            b.branch_name || b.branch_code || 'Branch',
+                            Number(b.orders_count || 0),
+                            Number(b.in_store_visitors || 0),
+                            Number(b.avg_daily_foot_traffic || 0),
+                            fmt(rev),
+                            fmt(b.expenditures || 0),
+                            share
+                        ];
                     })
+                });
+            }
+        }
+
+        if (selected.has('foot_traffic')) {
+            const ft = latestReportData.foot_traffic || {};
+            const dowRows = (ft.by_day_of_week || []).filter(d => Number(d.orders_count || 0) > 0);
+            if (dowRows.length > 0) {
+                datasets.push({
+                    key: 'foot_traffic',
+                    title: `Store Foot Traffic & Visitor Flow (Peak Hour: ${ft.peak_hour_label || '18:00-19:00'} • Busiest Day: ${ft.peak_dow_name || 'Sunday'})`,
+                    sheetName: 'Foot Traffic Flow',
+                    headColor: [14, 116, 144],
+                    head: ['Day of Week', 'Active Days', 'Orders', 'Physical Visitors', 'Dine-In Guests', 'Takeaway Walk-Ins', 'Avg Visitors/Day', 'Avg Party Size', 'Spend/Visitor'],
+                    rows: dowRows.map(d => [
+                        d.day_name,
+                        Number(d.active_days || 0),
+                        Number(d.orders_count || 0),
+                        Number(d.in_store_visitors || 0),
+                        Number(d.dine_in_visitors || 0),
+                        Number(d.takeaway_visitors || 0),
+                        Number(d.avg_daily_visitors || 0),
+                        Number(d.avg_party_size || 0).toFixed(1),
+                        fmt(d.spend_per_visitor || 0)
+                    ])
                 });
             }
         }
@@ -3746,7 +4324,7 @@ const LiterosApp = (() => {
             return;
         }
 
-        const datasets = buildReportExportDatasets(resolvedOpts, (v) => Number(Number(v || 0).toFixed(2)));
+        const datasets = buildReportExportDatasets({ ...resolvedOpts, forTabular: true }, (v) => Number(Number(v || 0).toFixed(2)));
         if (datasets.length === 0) {
             toast('No data available for the selected tables.', 'warning');
             return;
@@ -3780,7 +4358,7 @@ const LiterosApp = (() => {
             return;
         }
         const resolvedOpts = opts || getSelectedExportOptions();
-        const datasets = buildReportExportDatasets(resolvedOpts, (v) => Number(v || 0).toFixed(2));
+        const datasets = buildReportExportDatasets({ ...resolvedOpts, forTabular: true }, (v) => Number(v || 0).toFixed(2));
         if (datasets.length === 0) {
             toast('No data available for the selected tables.', 'warning');
             return;
@@ -3859,6 +4437,11 @@ const LiterosApp = (() => {
                 const channelVal = document.getElementById('repOrderType')?.value || 'all';
                 const payVal = document.getElementById('repPaymentMethod')?.value || 'all';
 
+                if (resolvedOpts.includeNda !== false) {
+                    renderNdaCoverPageOnJsPdf(doc, resolvedOpts.buyerName || '', true);
+                    doc.addPage();
+                }
+
                 // Branded Header Banner
                 doc.setFillColor(15, 23, 42);
                 doc.rect(0, 0, pageW, 74, 'F');
@@ -3906,14 +4489,17 @@ const LiterosApp = (() => {
                     cursorY = doc.lastAutoTable.finalY + 18;
                 });
 
-                // Page Footer Numbering
+                // Page Footer Numbering & Confidentiality Stamp
                 const pageCount = doc.internal.getNumberOfPages();
                 for (let p = 1; p <= pageCount; p++) {
                     doc.setPage(p);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(7.5);
+                    doc.setTextColor(190, 18, 60);
+                    doc.text(`${compName} | STRICTLY CONFIDENTIAL — SUBJECT TO NDA • DO NOT DISTRIBUTE OR POST ONLINE`, margin, pageH - 16);
                     doc.setFont('helvetica', 'normal');
                     doc.setFontSize(8);
                     doc.setTextColor(100, 116, 139);
-                    doc.text(`${compName} | LITEROS BI Report`, margin, pageH - 16);
                     doc.text(`Page ${p} of ${pageCount}`, pageW - margin, pageH - 16, { align: 'right' });
                 }
 
@@ -4065,6 +4651,7 @@ const LiterosApp = (() => {
         exportFullReportExcel,
         exportFullReportCsv,
         exportFullReportPdf,
+        exportStandaloneNdaPdf,
         openModal,
         closeModal,
         setSalesStatusFilter: (st) => { state.salesStatusFilter = st; renderSalesView(); },

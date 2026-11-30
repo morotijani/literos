@@ -97,11 +97,20 @@ try {
 
             $staff = $pdo->query("
                 SELECT s.*, b.name AS branch_name, b.code AS branch_code,
-                    (SELECT COUNT(*) FROM orders o WHERE o.staff_id = s.id AND o.status != 'Cancelled') AS total_orders,
-                    (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.staff_id = s.id AND o.status != 'Cancelled') AS total_sales,
-                    (SELECT COALESCE(SUM(o.tip_amount), 0) FROM orders o WHERE o.staff_id = s.id AND o.status != 'Cancelled') AS total_tips
+                    COALESCE(os.total_orders, 0) AS total_orders,
+                    COALESCE(os.total_sales, 0) AS total_sales,
+                    COALESCE(os.total_tips, 0) AS total_tips
                 FROM staff s
                 LEFT JOIN branches b ON b.id = s.branch_id
+                LEFT JOIN (
+                    SELECT staff_id,
+                           COUNT(*) AS total_orders,
+                           COALESCE(SUM(total_amount), 0) AS total_sales,
+                           COALESCE(SUM(tip_amount), 0) AS total_tips
+                    FROM orders
+                    WHERE status != 'Cancelled'
+                    GROUP BY staff_id
+                ) os ON os.staff_id = s.id
                 ORDER BY s.branch_id ASC, s.id ASC
             ")->fetchAll();
             if (isProductionMode()) {
@@ -121,16 +130,20 @@ try {
             $tablesStmt->execute([$branchId]);
             $tables = $tablesStmt->fetchAll();
 
-            // Attach active unpaid/in-progress order to each table if any
+            // Attach active unpaid/in-progress order to each table in a single query
+            $activeOrdStmt = $pdo->prepare("
+                SELECT id, table_id, order_number, total_amount, status, payment_status, created_at, customer_name
+                FROM orders
+                WHERE branch_id = ? AND table_id IS NOT NULL AND status NOT IN ('Completed', 'Cancelled')
+                ORDER BY id ASC
+            ");
+            $activeOrdStmt->execute([$branchId]);
+            $activeByTable = [];
+            foreach ($activeOrdStmt->fetchAll() as $ao) {
+                $activeByTable[(int)$ao['table_id']] = $ao;
+            }
             foreach ($tables as &$tbl) {
-                $activeOrdStmt = $pdo->prepare("
-                    SELECT id, order_number, total_amount, status, payment_status, created_at, customer_name
-                    FROM orders
-                    WHERE table_id = ? AND status NOT IN ('Completed', 'Cancelled')
-                    ORDER BY id DESC LIMIT 1
-                ");
-                $activeOrdStmt->execute([$tbl['id']]);
-                $tbl['active_order'] = $activeOrdStmt->fetch() ?: null;
+                $tbl['active_order'] = $activeByTable[(int)$tbl['id']] ?? null;
             }
             unset($tbl);
 
@@ -278,16 +291,27 @@ try {
             $shiftsStmt->execute([$branchId, $branchId]);
             $shifts = $shiftsStmt->fetchAll();
 
-            // Branch-level summary metrics
+            // Branch-level summary metrics (single GROUP BY pass per table)
             $branchMetrics = $pdo->query("
                 SELECT b.id, b.name, b.code,
-                    (SELECT COUNT(*) FROM orders o WHERE o.branch_id = b.id AND o.status != 'Cancelled') AS order_count,
-                    (SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.branch_id = b.id AND o.status != 'Cancelled') AS revenue,
-                    (SELECT COALESCE(SUM(e.amount), 0) FROM expenditures e WHERE e.branch_id = b.id) AS total_expenditures,
+                    COALESCE(ob.order_count, 0) AS order_count,
+                    COALESCE(ob.revenue, 0) AS revenue,
+                    COALESCE(eb.total_expenditures, 0) AS total_expenditures,
                     (SELECT COUNT(*) FROM staff s WHERE s.branch_id = b.id AND s.is_active = 1) AS active_staff,
                     (SELECT COUNT(*) FROM restaurant_tables rt WHERE rt.branch_id = b.id) AS total_tables,
                     (SELECT COUNT(*) FROM restaurant_tables rt WHERE rt.branch_id = b.id AND rt.status = 'Occupied') AS occupied_tables
                 FROM branches b
+                LEFT JOIN (
+                    SELECT branch_id, COUNT(*) AS order_count, COALESCE(SUM(total_amount), 0) AS revenue
+                    FROM orders
+                    WHERE status != 'Cancelled'
+                    GROUP BY branch_id
+                ) ob ON ob.branch_id = b.id
+                LEFT JOIN (
+                    SELECT branch_id, COALESCE(SUM(amount), 0) AS total_expenditures
+                    FROM expenditures
+                    GROUP BY branch_id
+                ) eb ON eb.branch_id = b.id
                 ORDER BY b.id ASC
             ")->fetchAll();
 
@@ -1173,6 +1197,16 @@ try {
         // =====================================================================
         // 8. FULL BUSINESS INTELLIGENCE & FINANCIAL REPORTS ENGINE
         // =====================================================================
+        case 'order_items':
+            $orderId = (int)($_GET['order_id'] ?? $payload['order_id'] ?? 0);
+            if ($orderId <= 0) {
+                respond(['items' => []]);
+            }
+            $oiStmt = $pdo->prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC");
+            $oiStmt->execute([$orderId]);
+            respond(['items' => $oiStmt->fetchAll()]);
+            break;
+
         case 'reports_query':
             $actor = requireRoles($pdo, $payload, ['Admin', 'Manager']);
             $fromDate = trim((string)($_GET['from_date'] ?? $payload['from_date'] ?? ''));
@@ -1249,25 +1283,75 @@ try {
             $stmt->execute($params);
             $orders = $stmt->fetchAll();
 
-            // Fetch order items using JOIN on orders so we never exceed SQLite's 999 placeholder limit
-            $allOrderItems = [];
+            // Aggregate per-order COGS & item quantities and menu/category totals directly in SQL
+            $orderCogsMap = [];
+            $itemAgg = [];
+            $categoryAgg = [];
             if (!empty($orders)) {
-                $itemStmt = $pdo->prepare("
-                    SELECT oi.*, m.category_id, c.name AS category_name, c.color AS category_color
+                $ordItemAggStmt = $pdo->prepare("
+                    SELECT oi.order_id,
+                           SUM(oi.quantity) AS items_count,
+                           SUM(oi.quantity * oi.unit_cost) AS order_cogs
+                    FROM order_items oi
+                    INNER JOIN orders o ON o.id = oi.order_id
+                    WHERE {$whereSql}
+                    GROUP BY oi.order_id
+                ");
+                $ordItemAggStmt->execute($params);
+                foreach ($ordItemAggStmt->fetchAll() as $oia) {
+                    $orderCogsMap[(int)$oia['order_id']] = [
+                        'qty'  => (int)$oia['items_count'],
+                        'cogs' => (float)$oia['order_cogs'],
+                    ];
+                }
+
+                $menuAggStmt = $pdo->prepare("
+                    SELECT oi.menu_item_id,
+                           MAX(oi.item_name) AS item_name,
+                           COALESCE(MAX(c.name), 'General') AS category_name,
+                           COALESCE(MAX(c.color), '#f59e0b') AS category_color,
+                           SUM(oi.quantity) AS qty_sold,
+                           SUM(oi.line_total) AS revenue,
+                           SUM(oi.quantity * oi.unit_cost) AS cost
                     FROM order_items oi
                     INNER JOIN orders o ON o.id = oi.order_id
                     LEFT JOIN menu_items m ON m.id = oi.menu_item_id
                     LEFT JOIN categories c ON c.id = m.category_id
-                    WHERE {$whereSql}
-                    ORDER BY oi.id ASC
+                    WHERE {$whereSql} AND o.status != 'Cancelled'
+                    GROUP BY oi.menu_item_id
                 ");
-                $itemStmt->execute($params);
-                $allOrderItems = $itemStmt->fetchAll();
-            }
+                $menuAggStmt->execute($params);
+                foreach ($menuAggStmt->fetchAll() as $ma) {
+                    $mid = (int)$ma['menu_item_id'];
+                    $q = (int)$ma['qty_sold'];
+                    $rev = round((float)$ma['revenue'], 2);
+                    $cost = round((float)$ma['cost'], 2);
+                    $prof = round($rev - $cost, 2);
 
-            $itemsByOrder = [];
-            foreach ($allOrderItems as $oi) {
-                $itemsByOrder[$oi['order_id']][] = $oi;
+                    $itemAgg[$mid] = [
+                        'menu_item_id'  => $mid,
+                        'item_name'     => $ma['item_name'],
+                        'category_name' => $ma['category_name'] ?: 'General',
+                        'qty_sold'      => $q,
+                        'revenue'       => $rev,
+                        'cost'          => $cost,
+                        'profit'        => $prof,
+                    ];
+
+                    $catName = $ma['category_name'] ?: 'Uncategorized';
+                    if (!isset($categoryAgg[$catName])) {
+                        $categoryAgg[$catName] = [
+                            'category_name' => $catName,
+                            'color'         => $ma['category_color'] ?: '#f59e0b',
+                            'qty_sold'      => 0,
+                            'revenue'       => 0.0,
+                            'profit'        => 0.0,
+                        ];
+                    }
+                    $categoryAgg[$catName]['qty_sold'] += $q;
+                    $categoryAgg[$catName]['revenue'] = round($categoryAgg[$catName]['revenue'] + $rev, 2);
+                    $categoryAgg[$catName]['profit'] = round($categoryAgg[$catName]['profit'] + $prof, 2);
+                }
             }
 
             // Query matching expenditures for the same date / branch / payment filter
@@ -1361,29 +1445,44 @@ try {
                 'Takeaway' => ['type' => 'Takeaway', 'count' => 0, 'amount' => 0.0, 'guests' => 0],
                 'Delivery' => ['type' => 'Delivery', 'count' => 0, 'amount' => 0.0, 'guests' => 0],
             ];
-            $hourlyMap = array_fill(0, 24, ['hour' => 0, 'label' => '', 'count' => 0, 'amount' => 0.0]);
+            $hourlyMap = array_fill(0, 24, [
+                'hour' => 0, 'label' => '', 'count' => 0, 'amount' => 0.0,
+                'guests' => 0, 'in_store_visitors' => 0, 'dine_in_visitors' => 0, 'takeaway_visitors' => 0
+            ]);
             for ($h = 0; $h < 24; $h++) {
                 $hourlyMap[$h]['hour'] = $h;
                 $hourlyMap[$h]['label'] = sprintf('%02d:00', $h);
             }
 
+            $dowNames = [1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 7 => 'Sunday'];
+            $dowMap = [];
+            foreach ($dowNames as $dNum => $dName) {
+                $dowMap[$dNum] = [
+                    'day_num' => $dNum,
+                    'day_name' => $dName,
+                    'orders_count' => 0,
+                    'in_store_visitors' => 0,
+                    'dine_in_visitors' => 0,
+                    'takeaway_visitors' => 0,
+                    'delivery_guests' => 0,
+                    'total_guests' => 0,
+                    'revenue' => 0.0,
+                    'active_dates' => [],
+                ];
+            }
+
+            $inStoreVisitorsTotal = 0;
+            $dineInVisitorsTotal = 0;
+            $takeawayVisitorsTotal = 0;
+            $deliveryGuestsTotal = 0;
+
             $staffAgg = [];
             $branchAgg = [];
-            $itemAgg = [];
-            $categoryAgg = [];
 
             foreach ($orders as &$ord) {
-                $oItems = $itemsByOrder[$ord['id']] ?? [];
-                $ord['items'] = $oItems;
-
-                $orderCogs = 0.0;
-                $orderQty = 0;
-                foreach ($oItems as $it) {
-                    $q = (int)$it['quantity'];
-                    $c = (float)$it['unit_cost'] * $q;
-                    $orderCogs += $c;
-                    $orderQty += $q;
-                }
+                $oia = $orderCogsMap[(int)$ord['id']] ?? ['qty' => 0, 'cogs' => 0.0];
+                $orderCogs = (float)$oia['cogs'];
+                $orderQty = (int)$oia['qty'];
                 $ord['order_cogs'] = round($orderCogs, 2);
                 $ord['items_count'] = $orderQty;
                 $ord['net_sales'] = round((float)$ord['subtotal'] - (float)$ord['discount_amount'], 2);
@@ -1394,8 +1493,22 @@ try {
                     continue;
                 }
 
+                $guests = max(1, (int)$ord['guests_count']);
+                $ot = $ord['order_type'] ?: 'Dine-In';
+                $isPhysicalInStore = ($ot !== 'Delivery');
+                $ordPhysicalVisitors = $isPhysicalInStore ? $guests : 0;
+
+                if ($ot === 'Dine-In') {
+                    $dineInVisitorsTotal += $guests;
+                } elseif ($ot === 'Takeaway') {
+                    $takeawayVisitorsTotal += $guests;
+                } else {
+                    $deliveryGuestsTotal += $guests;
+                }
+                $inStoreVisitorsTotal += $ordPhysicalVisitors;
+
                 $kpis['valid_orders']++;
-                $kpis['total_guests'] += (int)$ord['guests_count'];
+                $kpis['total_guests'] += $guests;
                 $kpis['gross_revenue'] += (float)$ord['total_amount'];
                 $kpis['net_subtotal'] += $ord['net_sales'];
                 $kpis['total_discounts'] += (float)$ord['discount_amount'];
@@ -1416,6 +1529,8 @@ try {
                     $dailyMap[$dayKey] = [
                         'date' => $dayKey,
                         'orders_count' => 0,
+                        'in_store_visitors' => 0,
+                        'total_guests' => 0,
                         'gross_revenue' => 0.0,
                         'net_sales' => 0.0,
                         'cogs' => 0.0,
@@ -1426,6 +1541,8 @@ try {
                     ];
                 }
                 $dailyMap[$dayKey]['orders_count']++;
+                $dailyMap[$dayKey]['in_store_visitors'] += $ordPhysicalVisitors;
+                $dailyMap[$dayKey]['total_guests'] += $guests;
                 $dailyMap[$dayKey]['gross_revenue'] = round($dailyMap[$dayKey]['gross_revenue'] + (float)$ord['total_amount'], 2);
                 $dailyMap[$dayKey]['net_sales'] = round($dailyMap[$dayKey]['net_sales'] + $ord['net_sales'], 2);
                 $dailyMap[$dayKey]['cogs'] = round($dailyMap[$dayKey]['cogs'] + $orderCogs, 2);
@@ -1433,12 +1550,30 @@ try {
                 $dailyMap[$dayKey]['tax'] = round($dailyMap[$dayKey]['tax'] + (float)$ord['tax_amount'], 2);
                 $dailyMap[$dayKey]['tips'] = round($dailyMap[$dayKey]['tips'] + (float)$ord['tip_amount'], 2);
 
+                // Day-of-Week Foot Traffic Bucket (1=Mon .. 7=Sun)
+                $ts = strtotime($dayKey);
+                $dowNum = $ts ? (int)date('N', $ts) : 5;
+                if (isset($dowMap[$dowNum])) {
+                    $dowMap[$dowNum]['orders_count']++;
+                    $dowMap[$dowNum]['in_store_visitors'] += $ordPhysicalVisitors;
+                    $dowMap[$dowNum]['dine_in_visitors'] += ($ot === 'Dine-In' ? $guests : 0);
+                    $dowMap[$dowNum]['takeaway_visitors'] += ($ot === 'Takeaway' ? $guests : 0);
+                    $dowMap[$dowNum]['delivery_guests'] += ($ot === 'Delivery' ? $guests : 0);
+                    $dowMap[$dowNum]['total_guests'] += $guests;
+                    $dowMap[$dowNum]['revenue'] = round($dowMap[$dowNum]['revenue'] + (float)$ord['total_amount'], 2);
+                    $dowMap[$dowNum]['active_dates'][$dayKey] = true;
+                }
+
                 // Hourly Bucket
                 $hourStr = substr((string)$ord['created_at'], 11, 2);
                 $hr = is_numeric($hourStr) ? (int)$hourStr : 12;
                 if (isset($hourlyMap[$hr])) {
                     $hourlyMap[$hr]['count']++;
                     $hourlyMap[$hr]['amount'] = round($hourlyMap[$hr]['amount'] + (float)$ord['total_amount'], 2);
+                    $hourlyMap[$hr]['guests'] += $guests;
+                    $hourlyMap[$hr]['in_store_visitors'] += $ordPhysicalVisitors;
+                    $hourlyMap[$hr]['dine_in_visitors'] += ($ot === 'Dine-In' ? $guests : 0);
+                    $hourlyMap[$hr]['takeaway_visitors'] += ($ot === 'Takeaway' ? $guests : 0);
                 }
 
                 // Payment Method Bucket
@@ -1450,13 +1585,12 @@ try {
                 $paymentMethodMap[$pm]['amount'] = round($paymentMethodMap[$pm]['amount'] + (float)$ord['total_amount'], 2);
 
                 // Order Type Bucket
-                $ot = $ord['order_type'] ?: 'Dine-In';
                 if (!isset($orderTypeMap[$ot])) {
                     $orderTypeMap[$ot] = ['type' => $ot, 'count' => 0, 'amount' => 0.0, 'guests' => 0];
                 }
                 $orderTypeMap[$ot]['count']++;
                 $orderTypeMap[$ot]['amount'] = round($orderTypeMap[$ot]['amount'] + (float)$ord['total_amount'], 2);
-                $orderTypeMap[$ot]['guests'] += (int)$ord['guests_count'];
+                $orderTypeMap[$ot]['guests'] += $guests;
 
                 // Staff Bucket
                 $sid = (int)$ord['staff_id'];
@@ -1488,6 +1622,12 @@ try {
                         'branch_name' => $ord['branch_name'] ?: 'Branch',
                         'branch_code' => $ord['branch_code'] ?: 'BR',
                         'orders_count' => 0,
+                        'in_store_visitors' => 0,
+                        'dine_in_visitors' => 0,
+                        'takeaway_visitors' => 0,
+                        'delivery_guests' => 0,
+                        'total_guests' => 0,
+                        'active_dates' => [],
                         'gross_revenue' => 0.0,
                         'net_sales' => 0.0,
                         'expenditures' => round($expByBranch[$bid] ?? 0.0, 2),
@@ -1496,49 +1636,16 @@ try {
                     ];
                 }
                 $branchAgg[$bid]['orders_count']++;
+                $branchAgg[$bid]['in_store_visitors'] += $ordPhysicalVisitors;
+                $branchAgg[$bid]['dine_in_visitors'] += ($ot === 'Dine-In' ? $guests : 0);
+                $branchAgg[$bid]['takeaway_visitors'] += ($ot === 'Takeaway' ? $guests : 0);
+                $branchAgg[$bid]['delivery_guests'] += ($ot === 'Delivery' ? $guests : 0);
+                $branchAgg[$bid]['total_guests'] += $guests;
+                $branchAgg[$bid]['active_dates'][$dayKey] = true;
                 $branchAgg[$bid]['gross_revenue'] = round($branchAgg[$bid]['gross_revenue'] + (float)$ord['total_amount'], 2);
                 $branchAgg[$bid]['net_sales'] = round($branchAgg[$bid]['net_sales'] + $ord['net_sales'], 2);
                 $branchAgg[$bid]['tax'] = round($branchAgg[$bid]['tax'] + (float)$ord['tax_amount'], 2);
                 $branchAgg[$bid]['tips'] = round($branchAgg[$bid]['tips'] + (float)$ord['tip_amount'], 2);
-
-                // Item & Category Buckets
-                foreach ($oItems as $it) {
-                    $mid = (int)$it['menu_item_id'];
-                    $q = (int)$it['quantity'];
-                    $rev = (float)$it['line_total'];
-                    $cost = (float)$it['unit_cost'] * $q;
-                    $prof = $rev - $cost;
-
-                    if (!isset($itemAgg[$mid])) {
-                        $itemAgg[$mid] = [
-                            'menu_item_id' => $mid,
-                            'item_name' => $it['item_name'],
-                            'category_name' => $it['category_name'] ?: 'General',
-                            'qty_sold' => 0,
-                            'revenue' => 0.0,
-                            'cost' => 0.0,
-                            'profit' => 0.0,
-                        ];
-                    }
-                    $itemAgg[$mid]['qty_sold'] += $q;
-                    $itemAgg[$mid]['revenue'] = round($itemAgg[$mid]['revenue'] + $rev, 2);
-                    $itemAgg[$mid]['cost'] = round($itemAgg[$mid]['cost'] + $cost, 2);
-                    $itemAgg[$mid]['profit'] = round($itemAgg[$mid]['profit'] + $prof, 2);
-
-                    $catName = $it['category_name'] ?: 'Uncategorized';
-                    if (!isset($categoryAgg[$catName])) {
-                        $categoryAgg[$catName] = [
-                            'category_name' => $catName,
-                            'color' => $it['category_color'] ?: '#f59e0b',
-                            'qty_sold' => 0,
-                            'revenue' => 0.0,
-                            'profit' => 0.0,
-                        ];
-                    }
-                    $categoryAgg[$catName]['qty_sold'] += $q;
-                    $categoryAgg[$catName]['revenue'] = round($categoryAgg[$catName]['revenue'] + $rev, 2);
-                    $categoryAgg[$catName]['profit'] = round($categoryAgg[$catName]['profit'] + $prof, 2);
-                }
             }
             unset($ord);
 
@@ -1565,6 +1672,86 @@ try {
             $kpis['active_days_count'] = $distinctDays;
             $kpis['paid_amount'] = round($kpis['paid_amount'], 2);
             $kpis['unpaid_amount'] = round($kpis['unpaid_amount'], 2);
+            $kpis['in_store_visitors'] = $inStoreVisitorsTotal;
+            $kpis['estimated_walk_in_footfall'] = (int)round($inStoreVisitorsTotal * 1.12);
+            $kpis['avg_daily_foot_traffic'] = round($inStoreVisitorsTotal / $distinctDays, 1);
+            $kpis['avg_daily_guests'] = round($kpis['total_guests'] / $distinctDays, 1);
+            $kpis['avg_party_size'] = $kpis['valid_orders'] > 0
+                ? round($kpis['total_guests'] / $kpis['valid_orders'], 1)
+                : 0.0;
+            $kpis['spend_per_visitor'] = $kpis['total_guests'] > 0
+                ? round($kpis['gross_revenue'] / $kpis['total_guests'], 2)
+                : 0.0;
+
+            // Finalize branch foot traffic metrics
+            foreach ($branchAgg as &$bRow) {
+                $bActiveDays = max(1, count($bRow['active_dates']));
+                unset($bRow['active_dates']);
+                $bRow['active_days'] = $bActiveDays;
+                $bRow['avg_daily_foot_traffic'] = round($bRow['in_store_visitors'] / $bActiveDays, 1);
+                $bRow['avg_party_size'] = $bRow['orders_count'] > 0
+                    ? round($bRow['total_guests'] / $bRow['orders_count'], 1)
+                    : 0.0;
+                $bRow['spend_per_visitor'] = $bRow['total_guests'] > 0
+                    ? round($bRow['gross_revenue'] / $bRow['total_guests'], 2)
+                    : 0.0;
+            }
+            unset($bRow);
+
+            // Finalize Day-of-Week foot traffic metrics & detect peak weekday
+            $peakDowName = 'Sunday';
+            $peakDowAvgVisitors = 0.0;
+            foreach ($dowMap as &$dRow) {
+                $dActiveDays = max(1, count($dRow['active_dates']));
+                unset($dRow['active_dates']);
+                $dRow['active_days'] = $dActiveDays;
+                $dRow['avg_daily_visitors'] = round($dRow['in_store_visitors'] / $dActiveDays, 1);
+                $dRow['avg_daily_orders'] = round($dRow['orders_count'] / $dActiveDays, 1);
+                $dRow['avg_party_size'] = $dRow['orders_count'] > 0
+                    ? round($dRow['total_guests'] / $dRow['orders_count'], 1)
+                    : 0.0;
+                $dRow['spend_per_visitor'] = $dRow['total_guests'] > 0
+                    ? round($dRow['revenue'] / $dRow['total_guests'], 2)
+                    : 0.0;
+                if ($dRow['avg_daily_visitors'] >= $peakDowAvgVisitors) {
+                    $peakDowAvgVisitors = $dRow['avg_daily_visitors'];
+                    $peakDowName = $dRow['day_name'];
+                }
+            }
+            unset($dRow);
+
+            // Detect Peak Foot Traffic Hour
+            $peakHourLabel = '18:00 - 19:00';
+            $peakHourVisitors = 0;
+            $peakHourOrders = 0;
+            foreach ($hourlyMap as $hRow) {
+                if ($hRow['in_store_visitors'] > $peakHourVisitors) {
+                    $peakHourVisitors = (int)$hRow['in_store_visitors'];
+                    $peakHourOrders = (int)$hRow['count'];
+                    $nextH = ($hRow['hour'] + 1) % 24;
+                    $peakHourLabel = sprintf('%02d:00 – %02d:00', $hRow['hour'], $nextH);
+                }
+            }
+
+            $footTraffic = [
+                'in_store_visitors'          => $inStoreVisitorsTotal,
+                'estimated_walk_in_footfall' => (int)round($inStoreVisitorsTotal * 1.12),
+                'dine_in_visitors'           => $dineInVisitorsTotal,
+                'takeaway_visitors'          => $takeawayVisitorsTotal,
+                'delivery_guests'            => $deliveryGuestsTotal,
+                'total_guests'               => $kpis['total_guests'],
+                'active_days_count'          => $distinctDays,
+                'avg_daily_foot_traffic'     => $kpis['avg_daily_foot_traffic'],
+                'avg_daily_guests'           => $kpis['avg_daily_guests'],
+                'avg_party_size'             => $kpis['avg_party_size'],
+                'spend_per_visitor'          => $kpis['spend_per_visitor'],
+                'peak_hour_label'            => $peakHourLabel,
+                'peak_hour_visitors'         => $peakHourVisitors,
+                'peak_hour_orders'           => $peakHourOrders,
+                'peak_dow_name'              => $peakDowName,
+                'peak_dow_avg_visitors'      => $peakDowAvgVisitors,
+                'by_day_of_week'             => array_values($dowMap),
+            ];
 
             ksort($dailyMap);
 
@@ -1580,6 +1767,8 @@ try {
                         $monthlyMap[$mKey] = [
                             'date' => $mKey,
                             'orders_count' => 0,
+                            'in_store_visitors' => 0,
+                            'total_guests' => 0,
                             'gross_revenue' => 0.0,
                             'net_sales' => 0.0,
                             'cogs' => 0.0,
@@ -1590,6 +1779,8 @@ try {
                         ];
                     }
                     $monthlyMap[$mKey]['orders_count'] += $dRow['orders_count'];
+                    $monthlyMap[$mKey]['in_store_visitors'] += ($dRow['in_store_visitors'] ?? 0);
+                    $monthlyMap[$mKey]['total_guests'] += ($dRow['total_guests'] ?? 0);
                     $monthlyMap[$mKey]['gross_revenue'] = round($monthlyMap[$mKey]['gross_revenue'] + $dRow['gross_revenue'], 2);
                     $monthlyMap[$mKey]['net_sales'] = round($monthlyMap[$mKey]['net_sales'] + $dRow['net_sales'], 2);
                     $monthlyMap[$mKey]['cogs'] = round($monthlyMap[$mKey]['cogs'] + $dRow['cogs'], 2);
@@ -1608,6 +1799,7 @@ try {
 
             respond([
                 'kpis' => $kpis,
+                'foot_traffic' => $footTraffic,
                 'trend_granularity' => $trendGranularity,
                 'daily_trend' => $trendSeries,
                 'hourly_trend' => array_values($hourlyMap),

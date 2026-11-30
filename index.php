@@ -798,10 +798,11 @@ $literosIsProd = isProductionMode();
                         <select id="coffersYearFilter"
                                 onchange="LiterosApp.setCoffersYearFilter(this.value)"
                                 class="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white font-semibold outline-none focus:border-amber-500">
-                            <option value="all">All Years (2024–2026)</option>
+                            <option value="all">All Years (2023–2026)</option>
                             <option value="2026">2026</option>
                             <option value="2025">2025</option>
                             <option value="2024">2024</option>
+                            <option value="2023">2023</option>
                         </select>
 
                         <select id="coffersChannelFilter"
@@ -861,7 +862,7 @@ $literosIsProd = isProductionMode();
                             Executive Financial Reports & Business Intelligence
                         </h2>
                         <p class="text-xs text-slate-400 mt-0.5">
-                            Filter Jan 2024 – Nov 2026 historical sales & expenditures across Ayiduase, Sawaba & Dechemso with live charts & audit tables
+                            Filter Jan 2023 – Nov 2026 historical sales & expenditures across Ayiduase, Sawaba & Dechemso with live charts & audit tables
                         </p>
                     </div>
                     <div class="flex flex-wrap items-center gap-1.5">
@@ -877,6 +878,10 @@ $literosIsProd = isProductionMode();
                                 class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-300 hover:text-amber-300 transition">
                             30 Days
                         </button>
+                        <button onclick="LiterosApp.setReportDatePreset('2023')"
+                                class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 transition">
+                            2023
+                        </button>
                         <button onclick="LiterosApp.setReportDatePreset('2024')"
                                 class="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-300 transition">
                             2024 (Boom)
@@ -891,7 +896,7 @@ $literosIsProd = isProductionMode();
                         </button>
                         <button onclick="LiterosApp.setReportDatePreset('all')"
                                 class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-300 hover:text-amber-300 transition">
-                            All Time (2024–2026)
+                            All Time (2023–2026)
                         </button>
                         <button id="btnExportReportExcel" onclick="LiterosApp.openReportExportModal('excel')"
                                 class="px-3.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 border border-emerald-500/40 text-xs font-bold flex items-center gap-1.5 transition">
@@ -904,6 +909,11 @@ $literosIsProd = isProductionMode();
                         <button id="btnExportReportPdf" onclick="LiterosApp.openReportExportModal('pdf')"
                                 class="px-3.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/40 text-xs font-bold flex items-center gap-1.5 transition">
                             <i class="fa-solid fa-file-pdf"></i>Export PDF
+                        </button>
+                        <button id="btnExportStandaloneNda" onclick="LiterosApp.exportStandaloneNdaPdf()"
+                                title="Download standalone M&A Confidentiality & Non-Disclosure (NDA) Cover Letter PDF for all yearly reports"
+                                class="px-3.5 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500 text-indigo-300 hover:text-white border border-indigo-500/40 text-xs font-bold flex items-center gap-1.5 transition">
+                            <i class="fa-solid fa-file-shield"></i>NDA Cover Letter
                         </button>
                         <button onclick="window.print()"
                                 class="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 transition">
@@ -1059,6 +1069,122 @@ $literosIsProd = isProductionMode();
                         </div>
                         <div id="repKpiOrdersCount" class="font-mono-num text-lg font-extrabold text-white mt-1">0</div>
                         <div id="repKpiAvgCheck" class="text-[10px] text-amber-300 mt-1 font-mono-num">Avg Batch: GHS 0.00</div>
+                    </div>
+                </div>
+
+                <!-- =========================================================
+                     FOOT TRAFFIC & STORE VISITOR INTELLIGENCE SUITE
+                     ========================================================= -->
+                <div class="glass-panel rounded-2xl p-5 border border-amber-500/25 space-y-5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/10 pb-3">
+                        <div>
+                            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                <i class="fa-solid fa-shoe-prints text-amber-400"></i>
+                                Foot Traffic &amp; Store Visitor Intelligence
+                            </h3>
+                            <p class="text-[11px] text-slate-400 mt-0.5">
+                                Detects physical in-store customer footfall (Dine-In party headcount + Takeaway counter walk-ins), peak rush hours, and weekday visitor patterns
+                            </p>
+                        </div>
+                        <span class="px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono-num font-bold self-start sm:self-auto">
+                            LIVE POS FOOTFALL SENSOR
+                        </span>
+                    </div>
+
+                    <!-- 4 Foot Traffic KPI Cards -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div class="rounded-2xl p-4 bg-slate-900/70 border border-amber-500/25">
+                            <div class="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>In-Store Physical Foot Traffic</span>
+                                <i class="fa-solid fa-person-walking-arrow-right text-amber-400"></i>
+                            </div>
+                            <div id="repFtPhysicalVisitors" class="font-mono-num text-lg font-extrabold text-amber-400 mt-1">0 visitors</div>
+                            <div id="repFtPhysicalSub" class="text-[10px] text-slate-400 mt-1 font-mono-num">Est. Door Footfall: 0 • Total Guests: 0</div>
+                        </div>
+
+                        <div class="rounded-2xl p-4 bg-slate-900/70 border border-emerald-500/25">
+                            <div class="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>Average Daily Foot Traffic</span>
+                                <i class="fa-solid fa-users-line text-emerald-400"></i>
+                            </div>
+                            <div id="repFtDailyAvg" class="font-mono-num text-lg font-extrabold text-emerald-400 mt-1">0 / day</div>
+                            <div id="repFtDailySub" class="text-[10px] text-slate-400 mt-1 font-mono-num">Dine-In: 0 • Walk-In Counter: 0</div>
+                        </div>
+
+                        <div class="rounded-2xl p-4 bg-slate-900/70 border border-cyan-500/25">
+                            <div class="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>Peak Rush Hour &amp; Busiest Day</span>
+                                <i class="fa-solid fa-fire-flame-curved text-cyan-400"></i>
+                            </div>
+                            <div id="repFtPeakWindow" class="font-mono-num text-lg font-extrabold text-cyan-300 mt-1">--:--</div>
+                            <div id="repFtPeakSub" class="text-[10px] text-slate-400 mt-1 font-mono-num">Busiest Day: --</div>
+                        </div>
+
+                        <div class="rounded-2xl p-4 bg-slate-900/70 border border-indigo-500/25">
+                            <div class="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>Avg Party Size &amp; Spend / Visitor</span>
+                                <i class="fa-solid fa-user-group text-indigo-400"></i>
+                            </div>
+                            <div id="repFtPartySpend" class="font-mono-num text-lg font-extrabold text-white mt-1">0.0 guests / order</div>
+                            <div id="repFtPartySub" class="text-[10px] text-amber-300 mt-1 font-mono-num">Avg Spend: GHS 0.00 / visitor</div>
+                        </div>
+                    </div>
+
+                    <!-- Foot Traffic Charts + Branch/Weekday Audit Table -->
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                        <div class="rounded-2xl p-4 bg-slate-900/60 border border-white/10">
+                            <div class="flex items-center justify-between mb-3">
+                                <div>
+                                    <h4 class="text-xs font-bold text-white">Hourly Store Foot Traffic Wave (10:00 – 22:00)</h4>
+                                    <p class="text-[10px] text-slate-400">Physical Dine-In diners vs. Takeaway counter walk-in traffic by hour of day</p>
+                                </div>
+                                <span class="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-300 text-[10px] font-mono-num font-bold">HOURLY RUSH</span>
+                            </div>
+                            <div class="h-56 relative">
+                                <canvas id="repFootTrafficHourlyChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="rounded-2xl p-4 bg-slate-900/60 border border-white/10">
+                            <div class="flex items-center justify-between mb-3">
+                                <div>
+                                    <h4 class="text-xs font-bold text-white">Day-of-Week Average Foot Traffic (Mon – Sun)</h4>
+                                    <p class="text-[10px] text-slate-400">Average daily physical visitors and customer orders per weekday</p>
+                                </div>
+                                <span class="px-2 py-0.5 rounded-lg bg-cyan-500/15 text-cyan-300 text-[10px] font-mono-num font-bold">WEEKDAY FLOW</span>
+                            </div>
+                            <div class="h-56 relative">
+                                <canvas id="repFootTrafficDowChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Branch & Day-of-Week Foot Traffic Breakdown Table -->
+                    <div class="rounded-2xl bg-slate-900/60 border border-white/10 overflow-hidden">
+                        <div class="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+                            <div class="text-xs font-bold text-white">
+                                <i class="fa-solid fa-table-list text-amber-400 mr-1.5"></i>
+                                Branch &amp; Weekday Foot Traffic Breakdown
+                            </div>
+                            <div class="text-[10px] text-slate-400">Physical visitors = Dine-In guests + Takeaway counter walk-ins</div>
+                        </div>
+                        <div class="overflow-x-auto max-h-72">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-950/70 sticky top-0">
+                                        <th class="py-2.5 px-3.5">Branch / Weekday</th>
+                                        <th class="py-2.5 px-3.5 text-center">Orders</th>
+                                        <th class="py-2.5 px-3.5 text-center">Physical Visitors</th>
+                                        <th class="py-2.5 px-3.5 text-center">Dine-In Guests</th>
+                                        <th class="py-2.5 px-3.5 text-center">Takeaway Walk-Ins</th>
+                                        <th class="py-2.5 px-3.5 text-center">Avg Visitors / Day</th>
+                                        <th class="py-2.5 px-3.5 text-center">Avg Party Size</th>
+                                        <th class="py-2.5 px-3.5 text-right">Spend / Visitor</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="repFootTrafficTableBody"></tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
 
@@ -2193,11 +2319,18 @@ $literosIsProd = isProductionMode();
                             <div class="text-[10px] text-slate-400">Expense category totals & vouchers</div>
                         </div>
                     </label>
-                    <label class="sm:col-span-2 flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-900/80 border border-white/10 cursor-pointer hover:border-amber-500/40 transition">
+                    <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-900/80 border border-white/10 cursor-pointer hover:border-amber-500/40 transition">
+                        <input type="checkbox" name="exportTables" value="foot_traffic" checked class="mt-0.5 accent-amber-500">
+                        <div>
+                            <div class="text-xs font-bold text-white">Foot Traffic &amp; Visitor Flow</div>
+                            <div class="text-[10px] text-slate-400">Store visitors, peak rush hours &amp; weekday traffic</div>
+                        </div>
+                    </label>
+                    <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-900/80 border border-white/10 cursor-pointer hover:border-amber-500/40 transition">
                         <input type="checkbox" id="expTableTransactionsChk" name="exportTables" value="transactions" checked onchange="LiterosApp.toggleExportLedgerColumnOptions()" class="mt-0.5 accent-amber-500">
                         <div>
-                            <div class="text-xs font-bold text-white">Detailed Sales Orders & Transactions Ledger</div>
-                            <div class="text-[10px] text-slate-400">Order-by-order breakdown matching your active filters</div>
+                            <div class="text-xs font-bold text-white">Detailed Transactions Ledger</div>
+                            <div class="text-[10px] text-slate-400">Order-by-order breakdown matching filters</div>
                         </div>
                     </label>
                 </div>
@@ -2215,6 +2348,35 @@ $literosIsProd = isProductionMode();
                         <input type="checkbox" id="expColPersonnel" checked class="accent-amber-500">
                         <span>Include Personnel</span>
                     </label>
+                </div>
+            </div>
+
+            <!-- M&A Confidentiality & Non-Disclosure (NDA) Cover Letter Attachment -->
+            <div class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                    <label class="flex items-start gap-2.5 cursor-pointer">
+                        <input type="checkbox" id="expIncludeNdaCover" checked class="mt-0.5 accent-amber-500">
+                        <div>
+                            <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                                <i class="fa-solid fa-shield-halved text-amber-400"></i>
+                                Attach M&amp;A Confidentiality &amp; Non-Disclosure (NDA) Cover Letter
+                            </div>
+                            <div class="text-[10px] text-slate-300 mt-0.5">
+                                Prepends a binding NDA cover letter &amp; anti-social-media leak warning to your downloaded yearly report
+                            </div>
+                        </div>
+                    </label>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center pt-1">
+                    <div class="sm:col-span-2">
+                        <input type="text" id="expBuyerRecipientName"
+                               placeholder="Prospective Buyer / Recipient Name (Optional)"
+                               class="w-full px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white outline-none focus:border-amber-500">
+                    </div>
+                    <button type="button" onclick="LiterosApp.exportStandaloneNdaPdf()"
+                            class="px-3 py-1.5 rounded-xl bg-indigo-500/20 hover:bg-indigo-500 text-indigo-300 hover:text-white border border-indigo-500/40 text-[11px] font-bold flex items-center justify-center gap-1.5 transition">
+                        <i class="fa-solid fa-file-shield"></i>NDA Only (PDF)
+                    </button>
                 </div>
             </div>
 
@@ -2367,18 +2529,45 @@ $literosIsProd = isProductionMode();
                     </div>
 
                     <!-- Dynamic Demo Credentials Table / Cards -->
-                    <div id="loginDemoCredentialsList" class="mt-3 space-y-2 max-h-[360px] overflow-y-auto pr-1"></div>
+                    <div id="loginDemoCredentialsList" class="mt-3 space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                        <div class="p-4 rounded-xl bg-slate-900/70 border border-white/10 flex items-center gap-3">
+                            <i class="fa-solid fa-circle-notch fa-spin text-amber-400 text-base"></i>
+                            <div class="flex-1">
+                                <div class="text-xs font-bold text-white">Loading branch operators & database...</div>
+                                <div class="text-[11px] text-slate-400">Preparing Shakes & Dessert POS terminals</div>
+                            </div>
+                        </div>
+                        <div class="h-12 w-full literos-shimmer"></div>
+                        <div class="h-12 w-full literos-shimmer"></div>
+                        <div class="h-12 w-full literos-shimmer"></div>
+                    </div>
                 </div>
 
                 <div class="mt-5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-3 text-xs text-amber-200">
                     <i class="fa-solid fa-circle-info text-amber-400 mt-0.5"></i>
                     <div>
-                        <strong>Tip:</strong> Sign in as <strong>Hajia Rabi Adam (PIN: 1111)</strong> for full Executive HQ & Multi-Branch Reports (2024–2026), or click any Branch Manager, Cashier, Waitress, or Chef row above.
+                        <strong>Tip:</strong> Sign in as <strong>Hajia Rabi Adam (PIN: 1111)</strong> for full Executive HQ & Multi-Branch Reports (2023–2026), or click any Branch Manager, Cashier, Waitress, or Chef row above.
                     </div>
                 </div>
             </div>
             <?php endif; ?>
 
+        </div>
+    </div>
+
+    <!-- Global Database Fetch Preloader (Top Progress Bar + Floating Status Pill) -->
+    <div id="globalFetchPreloader">
+        <div class="literos-progress-track">
+            <div class="literos-progress-bar"></div>
+        </div>
+        <div class="fixed bottom-5 left-5 z-[85] flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-amber-500/40 shadow-2xl backdrop-blur-md">
+            <span class="w-7 h-7 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+                <i class="fa-solid fa-circle-notch fa-spin text-sm"></i>
+            </span>
+            <div class="leading-tight">
+                <div id="globalFetchPreloaderTitle" class="text-xs font-bold text-white">Fetching Database Contents...</div>
+                <div id="globalFetchPreloaderSub" class="text-[10px] text-slate-400">Please wait while records and analytics load</div>
+            </div>
         </div>
     </div>
 

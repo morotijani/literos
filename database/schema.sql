@@ -159,6 +159,8 @@ CREATE TABLE `orders` (
   `completed_at` DATETIME NULL DEFAULT NULL,
   INDEX `idx_orders_created_at` (`created_at`),
   INDEX `idx_orders_branch_date` (`branch_id`, `created_at`),
+  INDEX `idx_orders_staff` (`staff_id`, `status`),
+  INDEX `idx_orders_table_status` (`table_id`, `status`),
   INDEX `idx_orders_payment_method` (`payment_method`),
   CONSTRAINT `fk_order_branch` FOREIGN KEY (`branch_id`) REFERENCES `branches`(`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_order_staff` FOREIGN KEY (`staff_id`) REFERENCES `staff`(`id`) ON DELETE CASCADE
